@@ -1,0 +1,30 @@
+=== SMART PARKING BARRIER - structure (1) sequential loop ===
+[IDLE] ready, cars 1234 5678 1111 2580
+[INPUT] CAR DETECTED, enter PIN
+  key 1 -> 1
+  key 2 -> 12
+  key 3 -> 123
+  key 4 -> 1234
+[INPUT] ENTRY, PIN OK
+[OPENING] OPENING barrier
+[EMERGENCY] EMERGENCY STOP : SW1
+  stopped at pos 1 - press SW2 to release
+
+=== SMART PARKING BARRIER - structure (1) sequential loop ===
+[IDLE] ready, cars 1234 5678 1111 2580
+[INPUT] CAR DETECTED, enter PIN
+  key 1 -> 1
+  key 2 -> 12
+  key 3 -> 123
+  key 4 -> 1234
+[IDLE] CAR LEFT, back to idle
+[INPUT] CAR DETECTED, enter PIN
+  key 1 -> 1
+  key 2 -> 12
+  key 3 -> 123
+  key 4 -> 1234
+[INPUT] ENTRY, PIN OK
+[OPENING] OPENING barrier
+[EMERGENCY] EMERGENCY STOP : SW1
+  stopped at pos 1 - press SW2 to release
+
