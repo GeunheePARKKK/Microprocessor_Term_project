@@ -38,8 +38,7 @@ static void PORT_init(void)
     PORTE->PCR[LED1_PIN]   = PORT_PCR_MUX(1);
     PORTE->PCR[TOGGLE_PIN] = PORT_PCR_MUX(1);
     PTE->PDDR |= (1u << LED0_PIN) | (1u << LED1_PIN) | (1u << TOGGLE_PIN);
-    PTE->PSOR  = (1u << LED0_PIN) | (1u << LED1_PIN);
-    PTE->PCOR  = (1u << TOGGLE_PIN);
+    PTE->PSOR  = (1u << LED0_PIN) | (1u << LED1_PIN) | (1u << TOGGLE_PIN);   // LEDs off, toggle high (= SW1 line idle : measure jumper on PTC8 is safe)
 
     for (int p = 8; p <= 11; p++) {
         PORTB->PCR[p] = PORT_PCR_MUX(1);
