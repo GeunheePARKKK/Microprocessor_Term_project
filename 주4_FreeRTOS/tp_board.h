@@ -2,7 +2,7 @@
 //  same pins as week 1. differences from the week 1 version :
 //   - delay_us / delay_ms use LPIT ch2 (ch0 is free for the 1 ms interrupt)
 //   - FND : FND_set() + FND_tick() (one digit per call, no delay inside)
-//   - keypad : KeyScan_fast() (50 us settle per column instead of 1 ms)
+//   - keypad : KeyScan_fast() (DWT spin instead of LPIT delay, settle = KEY_SETTLE_US)
 //   - UART : queued, non blocking output (uart_q_*) in addition to the blocking one
 //   - ultrasonic : trigger only. the echo is measured in PORTC_IRQHandler (written in main.c)
 //   - LPIT_ch0_irq_init / PORTC_irq_init / NVIC_enable_irq. the handler bodies live in main.c
@@ -21,6 +21,7 @@
 #define KEY_COL1        12
 #define KEY_COL2        14
 #define KEY_COL3        15
+#define KEY_SETTLE_US   1000       // settle time per column. 1000 us is the value proven in week 1 (class code). 50 us gave wrong columns on this kit
 
 #define STEP_SHIFT      8          // PTB8 ~ PTB11 = ST_IN1 ~ ST_IN4
 #define STEP_MASK       (0x0Fu << STEP_SHIFT)
@@ -71,7 +72,7 @@ uint32_t dwt_elapsed_us(uint32_t t0);
 void FND_set(int number);                 // 0..9999 to show, -1 = "----"
 void FND_tick(void);                      // call every 1 ms : lights the next digit
 
-int  KeyScan_fast(void);                  // 0..9, 11 = '*', 12 = '#', -1 = none. about 150 us total
+int  KeyScan_fast(void);                  // 0..9, 11 = *, 12 = #, -1 = none. 3 x KEY_SETTLE_US
 
 void LPUART1_init(void);
 void uart_putc(char c);                   // blocking (waits for TDRE)

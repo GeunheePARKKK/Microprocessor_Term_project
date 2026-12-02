@@ -3,7 +3,7 @@
 
 static const uint16_t FND_DATA[11] = {0x7E, 0x0C, 0xB6, 0x9E, 0xCC, 0xDA, 0xFA, 0x4E, 0xFE, 0xCE,
                                       0x80};                                  // index 10 = '-'
-static const uint16_t FND_SEL[4]   = {0x0100, 0x0200, 0x0400, 0x0800};       // CM1 ~ CM4 = PTD8 ~ PTD11
+static const uint16_t FND_SEL[4]   = {0x0800, 0x0400, 0x0200, 0x0100};       // thousands..ones = PTD11..PTD8 (J19-1..4 is wired to PTD8..11 and the kit COM order is reversed)
 
 // ---------------- clocks / ports ----------------
 static void WDOG_disable(void)
@@ -152,7 +152,7 @@ static int key_col(int col_pin, int k1, int k2, int k3, int k4)
 {
     int k = -1;
     PTE->PSOR = 1u << col_pin;
-    DWT_SPIN_US(50);
+    DWT_SPIN_US(KEY_SETTLE_US);
     if (PTE->PDIR & (1u << 0)) k = k1;
     if (PTE->PDIR & (1u << 1)) k = k2;
     if (PTE->PDIR & (1u << 2)) k = k3;
