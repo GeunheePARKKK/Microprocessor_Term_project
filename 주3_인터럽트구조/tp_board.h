@@ -2,7 +2,7 @@
 //  same pins as week 1. differences from the week 1 version :
 //   - delay_us / delay_ms use LPIT ch2 (ch0 is free for the 1 ms interrupt)
 //   - FND : FND_set() + FND_tick() (one digit per call, no delay inside)
-//   - keypad : KeyScan_fast() (50 us settle per column instead of 1 ms)
+//   - keypad : KeyScan_fast() (DWT spin instead of LPIT delay, settle = KEY_SETTLE_US)
 //   - UART : queued, non blocking output (uart_q_*) in addition to the blocking one
 //   - ultrasonic : trigger only. the echo is measured in PORTC_IRQHandler (written in main.c)
 //   - LPIT_ch0_irq_init / PORTC_irq_init / NVIC_enable_irq. the handler bodies live in main.c
