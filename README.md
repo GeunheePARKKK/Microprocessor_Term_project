@@ -13,6 +13,7 @@
 | `주2_시스템_1차완성/main.c` | ① 순차 루프 구조의 시스템 전체 (시나리오 1~7 상태기계) + `MEASURE 1` 스트레스 측정 (R1~R5 를 UART 로 출력) |
 | `주2_시스템_1차완성/결선표_및_동작설명.md` | 주 2 결선(29 + 측정 점퍼 1 + OLED 2), 상태표, 측정 절차, 결과표 틀 |
 | `주3_인터럽트구조/main.c`, `tp_board.c/.h` | ② 인터럽트 베어메탈 (LPIT 1 ms + PORTC 인터럽트, 비블로킹 UART) + `MEASURE 1`. tp_board 는 인터럽트용 새 버전 |
+| `주2·3·4/parking.c`, `parking.h` | 세 구조 공통 : 등록 차량 4 대, 입차 / 출차 자동 구분(같은 번호 두 번째 = 출차), 주차 요금 계산 (시연용 1 초 = 10 분) |
 | `주4_FreeRTOS/main.c`, `FreeRTOSConfig.h` | ③ FreeRTOS 태스크 7개 + `MEASURE 1` (R1~R5, M2, M3) / `MEASURE 2` (M1) / `DUMMY_TASKS` (M4). 커널 넣는 법은 폴더의 md |
 
 S32DS 프로젝트에는 `tp_board.c/.h` + `clocks_and_modes.c/.h`(수업 제공) + `main_test*.c` 중 하나를 `main.c` 로 넣는다.

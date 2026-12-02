@@ -10,11 +10,12 @@
 //    T_Log     prio 1  log queue                              : UART, blocking only itself
 //    T_Dummy   prio 1  x DUMMY_TASKS                          : compute loop, for M4
 //  ISRs : PORTC (ECHO edges, SW1) only give semaphores. no delay_ms after the scheduler starts.
+//  entry / exit + parking fee : parking.c (same file in week2 / week3), inside T_Logic, parking time from the tick count
 //
 //  wiring   : same 29 wires as week2. MEASURE 1 : + PTE16 -> PTC8.  USE_OLED 1 : + J34 SCL -> PTA3, SDA -> PTA2
 //  MEASURE 0 : system.  1 : stress run, R1..R5 + M2, M3 (needs M1_CYCLES from mode 2).  2 : M1 context switch benchmark
 //
-//  project : main.c, tp_board.c/.h, clocks_and_modes.c/.h, FreeRTOSConfig.h
+//  project : main.c, tp_board.c/.h, parking.c/.h, clocks_and_modes.c/.h, FreeRTOSConfig.h
 //          + FreeRTOS kernel : tasks.c, queue.c, list.c, portable/GCC/ARM_CM4F/port.c, portable/MemMang/heap_4.c
 //            include paths : FreeRTOS/include, FreeRTOS/portable/GCC/ARM_CM4F
 #include "FreeRTOS.h"
@@ -22,6 +23,7 @@
 #include "queue.h"
 #include "semphr.h"
 #include "tp_board.h"
+#include "parking.h"
 
 #define USE_OLED        0
 #define MEASURE         0
@@ -37,7 +39,7 @@
 #error "tick slower than 1 ms : set FND_MODE 1 (FND in the LPIT interrupt)"
 #endif
 
-#define REG_PIN         1234
+// registered numbers, fee rule : parking.h
 #define SLOTS_INIT      12
 #define DETECT_CM       20
 #define PASS_CLEAR_MS   2000
@@ -72,8 +74,8 @@ typedef struct { uint8_t type; int32_t val; } event_t;
 typedef struct { char s[LOG_LEN]; } logmsg_t;
 #define NO_NUM          ((int32_t)0x80000000)
 
-typedef enum { ST_IDLE, ST_INPUT, ST_OPENING, ST_OPEN, ST_CLOSING, ST_EMERGENCY } state_t;
-static const char *STATE_NAME[] = { "IDLE", "INPUT", "OPENING", "OPEN", "CLOSING", "EMERGENCY" };
+typedef enum { ST_IDLE, ST_INPUT, ST_FEE, ST_OPENING, ST_OPEN, ST_CLOSING, ST_EMERGENCY } state_t;
+static const char *STATE_NAME[] = { "IDLE", "INPUT", "FEE", "OPENING", "OPEN", "CLOSING", "EMERGENCY" };
 
 // ---------------- RTOS objects ----------------
 static SemaphoreHandle_t sem_safety, sem_echo;
@@ -327,6 +329,13 @@ static state_t  state = ST_IDLE, resume_state = ST_CLOSING;
 static int      slots = SLOTS_INIT, pin_val = 0, pin_len = 0, target = 0, car = 0;
 static TickType_t car_gone_tick = 0; static int car_gone_timing = 0;
 static TickType_t beep_tick = 0; static int beep_left = 0, beep_on = 0; static uint32_t beep_ms = 100;
+static int      car_idx = -1, exiting = 0;          // registered car being served (parking.c index), 1 = EXIT
+static uint32_t fee_won = 0, fee_min = 0;
+
+static uint32_t now_ms(void)                          // parking clock
+{
+    return (uint32_t)xTaskGetTickCount() * (1000u / TP_TICK_HZ);
+}
 
 #if USE_OLED
 static void oled_status(const char *line)
@@ -339,6 +348,14 @@ static void oled_status(const char *line)
     OLED_puts(2, 12, "cm");
     OLED_puts(3, 0, "SLOT:");
     OLED_put_uint(3, 6, (uint32_t)slots, 5);
+    OLED_puts(4, 0, "                     ");
+    if (state == ST_FEE) {
+        OLED_puts(4, 0, "FEE :");
+        OLED_put_uint(4, 6, fee_won, 5);
+        OLED_puts(4, 12, "W");
+        OLED_put_uint(4, 14, fee_min, 4);
+        OLED_puts(4, 18, "min");
+    }
 }
 #else
 #define oled_status(s)   ((void)0)
@@ -371,6 +388,7 @@ static void fnd_update(void)
     switch (state) {
     case ST_IDLE:      FND_set(slots);                          break;
     case ST_INPUT:     FND_set(pin_len == 0 ? -1 : pin_val);    break;
+    case ST_FEE:       FND_set((int)fee_won);                   break;
     case ST_EMERGENCY: FND_set(-1);                             break;
     default:           FND_set(motor_pos);                      break;
     }
@@ -466,7 +484,18 @@ static void motor_finished(void)
 
 static void handle_key(int key)
 {
-    if (state != ST_INPUT || beep_left) return;
+    if ((state != ST_INPUT && state != ST_FEE) || beep_left) return;
+    if (state == ST_FEE) {
+        if (key == 12) {                                        // '#' : paid
+            logmsg("  PAID ", (int32_t)fee_won, " won");
+            set_state(ST_OPENING, "PAID, OPENING barrier");
+            motor_start(OPEN_STEPS);
+        } else if (key == 11) {                                 // '*' : back to the number
+            pin_val = 0; pin_len = 0;
+            set_state(ST_INPUT, "CANCELLED, enter PIN");
+        }
+        return;
+    }
     if (key >= 0 && key <= 9) {
         if (pin_len < 4) { pin_val = pin_val * 10 + key; pin_len++; }
         logmsg("  key -> ", pin_val, 0);
@@ -474,16 +503,26 @@ static void handle_key(int key)
         pin_val = 0; pin_len = 0;
         logmsg("  key * -> clear", NO_NUM, 0);
     } else if (key == 12) {
-        if (slots <= 0) {
-            logmsg("  FULL, no free slot", NO_NUM, 0); beep_start(1, 500);
-            pin_val = 0; pin_len = 0;
-        } else if (pin_len == 4 && pin_val == REG_PIN) {
-            logmsg("  PIN OK", NO_NUM, 0);
-            set_state(ST_OPENING, "OPENING barrier");
-            motor_start(OPEN_STEPS);
-        } else {
+        car_idx = (pin_len == 4) ? pk_lookup(pin_val) : -1;
+        if (car_idx < 0) {
             logmsg("  WRONG PIN, try again", NO_NUM, 0); beep_start(3, 100);
             pin_val = 0; pin_len = 0;
+        } else if (pk_is_parked(car_idx)) {                     // EXIT
+            exiting = 1;
+            fee_min = pk_minutes(car_idx, now_ms());
+            fee_won = pk_fee(fee_min);
+            logmsg("  EXIT ", pin_val, 0);
+            logmsg("  parked min ", (int32_t)fee_min, 0);
+            logmsg("  fee ", (int32_t)fee_won, " won");
+            set_state(ST_FEE, "EXIT, pay then #");
+        } else if (slots <= 0) {                                // ENTRY, but full
+            logmsg("  FULL, no free slot", NO_NUM, 0); beep_start(1, 500);
+            pin_val = 0; pin_len = 0;
+        } else {                                                // ENTRY
+            exiting = 0;
+            logmsg("  ENTRY, PIN OK", NO_NUM, 0);
+            set_state(ST_OPENING, "OPENING barrier");
+            motor_start(OPEN_STEPS);
         }
     }
 }
@@ -495,12 +534,13 @@ static void periodic_logic(void)                      // every 10 ms or on each 
         if (car) { pin_val = 0; pin_len = 0; car_gone_timing = 0; set_state(ST_INPUT, "CAR DETECTED, enter PIN"); }
         break;
     case ST_INPUT:
+    case ST_FEE:
         if (car_gone_for(PASS_CLEAR_MS)) set_state(ST_IDLE, "CAR LEFT, back to idle");
         break;
     case ST_OPEN:
         if (car_gone_for(PASS_CLEAR_MS)) {
-            slots--;
-            logmsg("  CAR PASSED, slots = ", slots, 0);
+            if (exiting) { pk_leave(car_idx); slots++; logmsg("  CAR OUT, slots = ", slots, 0); }
+            else         { pk_enter(car_idx, now_ms()); slots--; logmsg("  CAR IN, slots = ", slots, 0); }
             set_state(ST_CLOSING, "CLOSING barrier");
             motor_start(0);
         }
@@ -606,7 +646,7 @@ static void T_Logic(void *p)
     set_state(ST_OPENING, "OPENING (measure)");
     motor_start(MEAS_STEPS);
 #else
-    set_state(ST_IDLE, "ready, PIN = 1234");
+    set_state(ST_IDLE, "ready, cars 1234 5678 1111 2580");
 #endif
 
     for (;;) {
