@@ -2,7 +2,7 @@
 
 static const uint16_t FND_DATA[11] = {0x7E, 0x0C, 0xB6, 0x9E, 0xCC, 0xDA, 0xFA, 0x4E, 0xFE, 0xCE,
                                       0x80};
-static const uint16_t FND_SEL[4]   = {0x0100, 0x0200, 0x0400, 0x0800};   // CM1 ~ CM4 = PTD8 ~ PTD11
+static const uint16_t FND_SEL[4]   = {0x0800, 0x0400, 0x0200, 0x0100};   // thousands..ones = PTD11..PTD8 (J19-1..4 is wired to PTD8..11 and the kit COM order is reversed)
 
 static void WDOG_disable(void)
 {
