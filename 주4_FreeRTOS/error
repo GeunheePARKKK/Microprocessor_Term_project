@@ -1,0 +1,83 @@
+11:32:01 **** Incremental Build of configuration Debug_FLASH for project PARKpark_term_project_week4_freeRTOS ****
+make -j16 all 
+Building file: ../src/FreeRTOS/portable/MemMang/heap_4.c
+Building file: ../src/FreeRTOS/portable/GCC/ARM_CM4F/port.c
+Building file: ../src/FreeRTOS/list.c
+Building file: ../src/FreeRTOS/queue.c
+Building file: ../src/FreeRTOS/tasks.c
+Invoking: Standard S32DS C Compiler
+Invoking: Standard S32DS C Compiler
+Invoking: Standard S32DS C Compiler
+arm-none-eabi-gcc "@src/FreeRTOS/portable/GCC/ARM_CM4F/port.args" -MMD -MP -MF"src/FreeRTOS/portable/GCC/ARM_CM4F/port.d" -MT"src/FreeRTOS/portable/GCC/ARM_CM4F/port.o" -o "src/FreeRTOS/portable/GCC/ARM_CM4F/port.o" "../src/FreeRTOS/portable/GCC/ARM_CM4F/port.c"
+Invoking: Standard S32DS C Compiler
+arm-none-eabi-gcc "@src/FreeRTOS/list.args" -MMD -MP -MF"src/FreeRTOS/queue.d" -MT"src/FreeRTOS/queue.o" -o "src/FreeRTOS/queue.o" "../src/FreeRTOS/queue.c"
+Invoking: Standard S32DS C Compiler
+arm-none-eabi-gcc "@src/FreeRTOS/portable/MemMang/heap_4.args" -MMD -MP -MF"src/FreeRTOS/portable/MemMang/heap_4.d" -MT"src/FreeRTOS/portable/MemMang/heap_4.o" -o "src/FreeRTOS/portable/MemMang/heap_4.o" "../src/FreeRTOS/portable/MemMang/heap_4.c"
+arm-none-eabi-gcc "@src/FreeRTOS/list.args" -MMD -MP -MF"src/FreeRTOS/list.d" -MT"src/FreeRTOS/list.o" -o "src/FreeRTOS/list.o" "../src/FreeRTOS/list.c"
+arm-none-eabi-gcc "@src/FreeRTOS/list.args" -MMD -MP -MF"src/FreeRTOS/tasks.d" -MT"src/FreeRTOS/tasks.o" -o "src/FreeRTOS/tasks.o" "../src/FreeRTOS/tasks.c"
+Building file: ../src/clocks_and_modes.c
+Building file: ../src/main.c
+In file included from ../src/FreeRTOS/portable/GCC/ARM_CM4F/port.c:34:0:
+C:/Users/User/Desktop/parkparkduo/12week/PARKpark_term_project_week4_freeRTOS/src/FreeRTOS/include/FreeRTOS.h:64:28: fatal error: FreeRTOSConfig.h: No such file or directory
+Building file: ../src/oled.c
+ #include "FreeRTOSConfig.h"
+Invoking: Standard S32DS C Compiler
+                            ^
+compilation terminated.
+make: *** [src/FreeRTOS/portable/GCC/ARM_CM4F/subdir.mk:20: src/FreeRTOS/portable/GCC/ARM_CM4F/port.o] Error 1
+make: *** Waiting for unfinished jobs....
+In file included from ../src/FreeRTOS/queue.c:37:0:
+C:/Users/User/Desktop/parkparkduo/12week/PARKpark_term_project_week4_freeRTOS/src/FreeRTOS/include/FreeRTOS.h:64:28: fatal error: FreeRTOSConfig.h: No such file or directory
+arm-none-eabi-gcc "@src/clocks_and_modes.args" -MMD -MP -MF"src/clocks_and_modes.d" -MT"src/clocks_and_modes.o" -o "src/clocks_and_modes.o" "../src/clocks_and_modes.c"
+ #include "FreeRTOSConfig.h"
+Building file: ../src/parking.c
+                            ^
+Invoking: Standard S32DS C Compiler
+compilation terminated.
+In file included from ../src/FreeRTOS/portable/MemMang/heap_4.c:45:0:
+C:/Users/User/Desktop/parkparkduo/12week/PARKpark_term_project_week4_freeRTOS/src/FreeRTOS/include/FreeRTOS.h:64:28: fatal error: FreeRTOSConfig.h: No such file or directory
+ #include "FreeRTOSConfig.h"
+                            ^
+compilation terminated.
+In file included from ../src/FreeRTOS/list.c:37:0:
+C:/Users/User/Desktop/parkparkduo/12week/PARKpark_term_project_week4_freeRTOS/src/FreeRTOS/include/FreeRTOS.h:64:28: fatal error: FreeRTOSConfig.h: No such file or directory
+Invoking: Standard S32DS C Compiler
+ #include "FreeRTOSConfig.h"
+arm-none-eabi-gcc "@src/clocks_and_modes.args" -MMD -MP -MF"src/oled.d" -MT"src/oled.o" -o "src/oled.o" "../src/oled.c"
+                            ^
+make: *** [src/FreeRTOS/portable/MemMang/subdir.mk:20: src/FreeRTOS/portable/MemMang/heap_4.o] Error 1
+compilation terminated.
+make: *** [src/FreeRTOS/subdir.mk:26: src/FreeRTOS/queue.o] Error 1
+make: *** [src/FreeRTOS/subdir.mk:26: src/FreeRTOS/list.o] Error 1
+In file included from ../src/FreeRTOS/tasks.c:39:0:
+C:/Users/User/Desktop/parkparkduo/12week/PARKpark_term_project_week4_freeRTOS/src/FreeRTOS/include/FreeRTOS.h:64:28: fatal error: FreeRTOSConfig.h: No such file or directory
+Invoking: Standard S32DS C Compiler
+ #include "FreeRTOSConfig.h"
+arm-none-eabi-gcc "@src/clocks_and_modes.args" -MMD -MP -MF"src/parking.d" -MT"src/parking.o" -o "src/parking.o" "../src/parking.c"
+                            ^
+arm-none-eabi-gcc "@src/clocks_and_modes.args" -MMD -MP -MF"src/main.d" -MT"src/main.o" -o "src/main.o" "../src/main.c"
+compilation terminated.
+make: *** [src/FreeRTOS/subdir.mk:26: src/FreeRTOS/tasks.o] Error 1
+../src/clocks_and_modes.c:33:76: fatal error: device_registers.h: No such file or directory
+ #include "device_registers.h" /* include peripheral declarations S32K144 */
+                                                                            ^
+compilation terminated.
+make: *** [src/subdir.mk:32: src/clocks_and_modes.o] Error 1
+../src/oled.c:2:18: fatal error: oled.h: No such file or directory
+ #include "oled.h"
+                  ^
+compilation terminated.
+../src/parking.c:2:21: fatal error: parking.h: No such file or directory
+ #include "parking.h"
+                     ^
+compilation terminated.
+make: *** [src/subdir.mk:32: src/oled.o] Error 1
+In file included from ../src/main.c:20:0:
+C:/Users/User/Desktop/parkparkduo/12week/PARKpark_term_project_week4_freeRTOS/src/FreeRTOS/include/FreeRTOS.h:64:28: fatal error: FreeRTOSConfig.h: No such file or directory
+ #include "FreeRTOSConfig.h"
+                            ^
+compilation terminated.
+make: *** [src/subdir.mk:32: src/parking.o] Error 1
+make: *** [src/subdir.mk:32: src/main.o] Error 1
+
+11:32:02 Build Finished (took 472ms)
