@@ -76,6 +76,7 @@ static uint32_t beep_ms = 100;
 
 #if MEASURE
 static uint32_t r1_us[N_RUNS];
+static uint32_t r1_cyc[N_RUNS];                  // same in DWT cycles (80 per us) : finer than 1 us
 static int      run = 0, fired = 0;
 static uint32_t t_fire = 0, close_t0 = 0, emg_t0 = 0, meas_start_ms = 0;
 static uint32_t r1_avg = 0;
@@ -477,6 +478,12 @@ static void report(void)
     while (uart_q_pump() || uart_q_pending()) {}                 // flush the queued log first
 
     uart_puts("\r\n=== structure (2) interrupt : stress result, N = "); uart_put_uint(N_RUNS); uart_puts(" ===\r\n");
+    {
+        uint64_t cs = 0; uint32_t cmx = 0, cmn = 0xFFFFFFFFu;
+        for (int i = 0; i < N_RUNS; i++) { cs += r1_cyc[i]; if (r1_cyc[i] > cmx) cmx = r1_cyc[i]; if (r1_cyc[i] < cmn) cmn = r1_cyc[i]; }
+        uart_puts("R1 in DWT cycles          : avg "); uart_put_uint((uint32_t)(cs / N_RUNS));
+        uart_puts(", max "); uart_put_uint(cmx); uart_puts(", min "); uart_put_uint(cmn); uart_puts(" (80 cycles = 1 us)\r\n");
+    }
     uart_puts("R1 emergency stop latency : avg "); uart_put_uint(r1_avg);
     uart_puts(" us, max "); uart_put_uint(mx); uart_puts(" us, min "); uart_put_uint(mn);
     uart_puts(" us, std "); uart_put_uint(sd); uart_puts(" us\r\n");
@@ -557,7 +564,7 @@ int main(void)
 #if MEASURE
             if (fired) {
                 TOGGLE_HIGH();
-                if (run < N_RUNS) r1_us[run] = (t_stop - t_fire) / CYCLES_PER_US;
+                if (run < N_RUNS) { r1_cyc[run] = t_stop - t_fire; r1_us[run] = r1_cyc[run] / CYCLES_PER_US; }
                 emg_t0 = dwt_now();
             }
 #endif

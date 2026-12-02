@@ -94,6 +94,7 @@ static volatile uint32_t r3_max = 0, r3_min = 0xFFFFFFFFu;
 static volatile uint32_t r4_max = 0, r4_min = 0xFFFFFFFFu;
 static volatile uint32_t us_count = 0;
 static uint32_t r1_us[N_RUNS];
+static uint32_t r1_cyc[N_RUNS];                  // same in DWT cycles (80 per us) : finer than 1 us
 static int      run = 0, fired = 0;
 static uint32_t t_fire = 0, r1_avg = 0;
 static TickType_t close_tick = 0, emg_tick = 0, meas_start_tick = 0;
@@ -566,6 +567,12 @@ static void report(void)
     uart_puts("\r\n=== structure (3) FreeRTOS : stress result, N = "); uart_put_uint(N_RUNS);
     uart_puts(", tick "); uart_put_uint(1000u / TP_TICK_HZ); uart_puts(" ms, preemption ");
     uart_put_uint(configUSE_PREEMPTION); uart_puts(", dummy tasks "); uart_put_uint(DUMMY_TASKS); uart_puts(" ===\r\n");
+    {
+        uint64_t cs = 0; uint32_t cmx = 0, cmn = 0xFFFFFFFFu;
+        for (int i = 0; i < N_RUNS; i++) { cs += r1_cyc[i]; if (r1_cyc[i] > cmx) cmx = r1_cyc[i]; if (r1_cyc[i] < cmn) cmn = r1_cyc[i]; }
+        uart_puts("R1 in DWT cycles          : avg "); uart_put_uint((uint32_t)(cs / N_RUNS));
+        uart_puts(", max "); uart_put_uint(cmx); uart_puts(", min "); uart_put_uint(cmn); uart_puts(" (80 cycles = 1 us)\r\n");
+    }
     uart_puts("R1 emergency stop latency : avg "); uart_put_uint(r1_avg);
     uart_puts(" us, max "); uart_put_uint(mx); uart_puts(" us, min "); uart_put_uint(mn);
     uart_puts(" us, std "); uart_put_uint(sd); uart_puts(" us\r\n");
@@ -630,7 +637,7 @@ static void T_Logic(void *p)
 #if MEASURE
                 if (fired) {
                     TOGGLE_HIGH();
-                    if (run < N_RUNS) r1_us[run] = (t_stop - t_fire) / CYCLES_PER_US;
+                    if (run < N_RUNS) { r1_cyc[run] = t_stop - t_fire; r1_us[run] = r1_cyc[run] / CYCLES_PER_US; }
                     emg_tick = xTaskGetTickCount();
                 }
 #endif
