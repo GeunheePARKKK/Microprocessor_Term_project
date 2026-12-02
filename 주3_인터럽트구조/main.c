@@ -7,13 +7,14 @@
 //                                   SW1 falling edge -> motor released at once, buzzer, emergency flag
 //    main loop                   : keypad scan (fast), state machine, OLED, UART one char per pass (never blocks)
 //
-//  wiring   : same 29 wires as week2. MEASURE = 1 : + PTE16 -> PTC8.  USE_OLED = 1 : + J34 SCL -> PTA3, SDA -> PTA2
+//  wiring   : same 29 wires as week2 + OLED 2 wires (J34 SCL -> PTA3, SDA -> PTA2, USE_OLED = 1 by default).
+//             MEASURE = 1 : PTE16 jumper on the PTC8 (SW1) line instead of the SW1 wire
 //  MEASURE  : same stress run as week2 (100 x open / close, emergency fired while closing + 20 char log),
 //             R1 = PTE16 low -> Stepper_release() in the SW1 ISR, R3 = step interval in the ISR,
 //             R4 = FND tick interval in the ISR, R5 = triggers per 10 s. report on UART, FND = R1 average (us)
 #include "tp_board.h"
 
-#define USE_OLED        0
+#define USE_OLED        1           // OLED checked on the board 2026-12-02 (week1 test5). 0 = build without oled.c
 #define MEASURE         0
 
 #if USE_OLED
@@ -166,19 +167,66 @@ static void log_state(const char *msg)
 }
 
 #if USE_OLED
+// OLED layout (21 cols x 8 rows), same as week2
+//  row 0 : state name            row 1 : last message
+//  row 3 : DIST  xxx cm          row 4 : SLOT  xx
+//  row 6 : PIN   12__            (INPUT only)
+// every OLED write is a blocking I2C transfer (about 1 ms per 10 chars) in the main loop.
+// the ISRs keep FND / motor / emergency running meanwhile, so it only delays the state machine.
+#define BLANK_LINE  "                     "
+static int oled_ok = 0;                       // set by OLED_init() in main. no I2C traffic when the display is missing
+
+static void oled_dist(void)
+{
+    uint32_t d = dist_cm;
+    if (!oled_ok) return;
+    if (d == 0) OLED_puts(3, 6, "  ---");
+    else        OLED_put_uint(3, 6, d, 5);
+}
+
 static void oled_status(const char *line)
 {
-    OLED_puts(0, 0, "                     ");
-    OLED_puts(0, 0, line);
-    OLED_puts(2, 0, "DIST:");
-    if (dist_cm == 0) OLED_puts(2, 6, "  ---");
-    else              OLED_put_uint(2, 6, dist_cm, 5);
-    OLED_puts(2, 12, "cm");
-    OLED_puts(3, 0, "SLOT:");
-    OLED_put_uint(3, 6, (uint32_t)slots, 5);
+    if (!oled_ok) return;
+    OLED_puts(0, 0, BLANK_LINE);
+    OLED_puts(0, 0, "STATE: ");
+    OLED_puts(0, 7, STATE_NAME[state]);
+    OLED_puts(1, 0, BLANK_LINE);
+    OLED_puts(1, 0, line);
+    OLED_puts(3, 0, "DIST:");
+    oled_dist();
+    OLED_puts(3, 12, "cm");
+    OLED_puts(4, 0, "SLOT:");
+    OLED_put_uint(4, 6, (uint32_t)slots, 5);
+}
+
+static void oled_pin(void)                    // redraw row 6 only when the entry changed
+{
+    static int shown_len = -1, shown_val = -1, shown_state = -1;
+    char buf[5];
+
+    if (!oled_ok) return;
+    if (state != ST_INPUT) {
+        if (shown_state == ST_INPUT) OLED_puts(6, 0, BLANK_LINE);
+        shown_state = state; shown_len = -1;
+        return;
+    }
+    if (pin_len == shown_len && pin_val == shown_val && shown_state == ST_INPUT) return;
+    shown_state = ST_INPUT; shown_len = pin_len; shown_val = pin_val;
+
+    for (int i = 0; i < 4; i++) buf[i] = '_';
+    buf[4] = 0;
+    {
+        int v = pin_val;
+        for (int i = pin_len - 1; i >= 0; i--) { buf[i] = (char)('0' + v % 10); v /= 10; }
+    }
+    OLED_puts(6, 0, "PIN : ");
+    OLED_puts(6, 6, buf);
+    OLED_puts(6, 11, "# = OK");
 }
 #else
 #define oled_status(s)   ((void)0)
+#define oled_dist()      ((void)0)
+#define oled_pin()       ((void)0)
 #endif
 
 static void set_state(state_t s, const char *msg)
@@ -428,6 +476,7 @@ int main(void)
     uart_puts("\r\n=== SMART PARKING BARRIER - structure (2) interrupt ===\r\n");
 #if USE_OLED
     if (OLED_init() < 0) uart_puts("OLED : no ACK, running without it\r\n");
+    else { oled_ok = 1; OLED_puts(7, 0, "SMART PARKING  v2.0"); }
 #endif
 
     PORTC_irq_init();
@@ -462,10 +511,7 @@ int main(void)
             new_dist = 0;
             car = (dist_cm > 0 && dist_cm <= DETECT_CM);
             if (car) LED0_ON(); else LED0_OFF();
-#if USE_OLED
-            if (dist_cm == 0) OLED_puts(2, 6, "  ---");
-            else              OLED_put_uint(2, 6, dist_cm, 5);
-#endif
+            oled_dist();
         }
 
         // motor reached its target (from the 1 ms ISR)
@@ -504,6 +550,7 @@ int main(void)
 #endif
 
         logic(key_event);
+        oled_pin();                                             // only writes when the PIN entry changed
         beep_update();
         fnd_update();
         uart_q_pump();                                          // one char per pass, never waits
