@@ -1,0 +1,11 @@
+10:59:26 **** Incremental Build of configuration Debug_RAM for project PARKpark_term_project ****
+make -j16 all 
+Building target: PARKpark_term_project.elf
+Invoking: Standard S32DS C Linker
+arm-none-eabi-gcc -o "PARKpark_term_project.elf" "@PARKpark_term_project.args"   
+C:/NXP/S32DS_ARM_v2.2/S32DS/build_tools/gcc_v6.3/gcc-6.3-arm32-eabi/arm-none-eabi/newlib/lib/thumb/v7e-m/crt0.o: In function `_start':
+(.text+0x4a): undefined reference to `main'
+collect2.exe: error: ld returned 1 exit status
+make: *** [makefile:36: PARKpark_term_project.elf] Error 1
+
+10:59:27 Build Finished (took 345ms)
