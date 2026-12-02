@@ -1,0 +1,16 @@
+=== SMART PARKING BARRIER - structure (1) sequential loop ===
+[IDLE] ready, PIN = 1234
+[INPUT] CAR DETECTED, enter PIN
+  KEYDBG key=1 idle C1 C2 C3 = 0 0 0 (must be 0 0 0)  rows@C1=0001 rows@C2=0000 rows@C3=0000
+  key 1 -> 1
+  KEYDBG key=1 idle C1 C2 C3 = 0 0 0 (must be 0 0 0)  rows@C1=0001 rows@C2=0001 rows@C3=0001
+  key 1 -> 11
+  KEYDBG key=3 idle C1 C2 C3 = 0 0 0 (must be 0 0 0)  rows@C1=0000 rows@C2=0000 rows@C3=0001
+  key 3 -> 113
+  KEYDBG key=4 idle C1 C2 C3 = 0 0 0 (must be 0 0 0)  rows@C1=0010 rows@C2=0000 rows@C3=0000
+  key 4 -> 1134
+  KEYDBG key=12 idle C1 C2 C3 = 0 0 0 (must be 0 0 0)  rows@C1=0000 rows@C2=0000 rows@C3=1000
+[INPUT] WRONG PIN, try again
+  KEYDBG key=1 idle C1 C2 C3 = 0 0 0 (must be 0 0 0)  rows@C1=0001 rows@C2=0000 rows@C3=0000
+  key 1 -> 1
+  KEYDBG key=1 idle C1 C2 C3 = 0 0 0 (must be 0 0 0)  rows@C1=0001 rows@C2=0001 rows@C3=0001
