@@ -1,11 +1,38 @@
-10:59:26 **** Incremental Build of configuration Debug_RAM for project PARKpark_term_project ****
+11:03:37 **** Incremental Build of configuration Debug_RAM for project PARKpark_term_project ****
 make -j16 all 
+Building file: ../src/main.c
+Invoking: Standard S32DS C Compiler
+arm-none-eabi-gcc "@src/clocks_and_modes.args" -MMD -MP -MF"src/main.d" -MT"src/main.o" -o "src/main.o" "../src/main.c"
+../src/main.c: In function 'fnd_update':
+../src/main.c:243:24: warning: implicit declaration of function 'Seg_out' [-Wimplicit-function-declaration]
+     case ST_IDLE:      Seg_out(slots);                                 break;
+                        ^~~~~~~
+../src/main.c:244:42: warning: implicit declaration of function 'Seg_out_dash' [-Wimplicit-function-declaration]
+     case ST_INPUT:     if (pin_len == 0) Seg_out_dash(); else Seg_out(pin_val); break;
+                                          ^~~~~~~~~~~~
+../src/main.c: In function 'main':
+../src/main.c:498:19: warning: implicit declaration of function 'KeyScan' [-Wimplicit-function-declaration]
+             key = KeyScan();
+                   ^~~~~~~
+../src/main.c:510:23: warning: implicit declaration of function 'Ultrasonic_measure_cm' [-Wimplicit-function-declaration]
+             dist_cm = Ultrasonic_measure_cm();
+                       ^~~~~~~~~~~~~~~~~~~~~
+Finished building: ../src/main.c
+ 
 Building target: PARKpark_term_project.elf
 Invoking: Standard S32DS C Linker
 arm-none-eabi-gcc -o "PARKpark_term_project.elf" "@PARKpark_term_project.args"   
-C:/NXP/S32DS_ARM_v2.2/S32DS/build_tools/gcc_v6.3/gcc-6.3-arm32-eabi/arm-none-eabi/newlib/lib/thumb/v7e-m/crt0.o: In function `_start':
-(.text+0x4a): undefined reference to `main'
+./src/main.o: In function `fnd_update':
+C:\Users\User\Desktop\parkparkduo\12week\PARKpark_term_project\Debug_RAM/../src/main.c:243: undefined reference to `Seg_out'
+C:\Users\User\Desktop\parkparkduo\12week\PARKpark_term_project\Debug_RAM/../src/main.c:244: undefined reference to `Seg_out_dash'
+C:\Users\User\Desktop\parkparkduo\12week\PARKpark_term_project\Debug_RAM/../src/main.c:244: undefined reference to `Seg_out'
+C:\Users\User\Desktop\parkparkduo\12week\PARKpark_term_project\Debug_RAM/../src/main.c:245: undefined reference to `Seg_out'
+C:\Users\User\Desktop\parkparkduo\12week\PARKpark_term_project\Debug_RAM/../src/main.c:246: undefined reference to `Seg_out_dash'
+C:\Users\User\Desktop\parkparkduo\12week\PARKpark_term_project\Debug_RAM/../src/main.c:247: undefined reference to `Seg_out'
+./src/main.o: In function `main':
+C:\Users\User\Desktop\parkparkduo\12week\PARKpark_term_project\Debug_RAM/../src/main.c:498: undefined reference to `KeyScan'
+C:\Users\User\Desktop\parkparkduo\12week\PARKpark_term_project\Debug_RAM/../src/main.c:510: undefined reference to `Ultrasonic_measure_cm'
 collect2.exe: error: ld returned 1 exit status
 make: *** [makefile:36: PARKpark_term_project.elf] Error 1
 
-10:59:27 Build Finished (took 345ms)
+11:03:37 Build Finished (took 596ms)
