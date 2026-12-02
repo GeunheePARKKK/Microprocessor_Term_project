@@ -166,6 +166,34 @@ static void log_state(const char *msg)
     uart_q_puts("["); uart_q_puts(STATE_NAME[state]); uart_q_puts("] "); uart_q_puts(msg); uart_q_puts("\r\n");
 }
 
+#define KEY_DEBUG       1           // 1 : on every key press, log the raw keypad pins (to find a stuck column line)
+#if KEY_DEBUG
+static void put_bits4(uint32_t v)                  // ROW4 ROW3 ROW2 ROW1 as 4 chars
+{
+    for (int b = 3; b >= 0; b--) uart_q_puts((v >> b) & 1u ? "1" : "0");
+}
+
+static void keypad_raw_log(int key)
+{
+    uint32_t idle_cols, r1, r2, r3;
+
+    idle_cols = PTE->PDIR;                              // all columns are driven low now. a 1 here = line pulled high from outside
+    PTE->PSOR = 1u << KEY_COL1; DWT_SPIN_US(KEY_SETTLE_US); r1 = PTE->PDIR & 0xFu; PTE->PCOR = 1u << KEY_COL1;
+    PTE->PSOR = 1u << KEY_COL2; DWT_SPIN_US(KEY_SETTLE_US); r2 = PTE->PDIR & 0xFu; PTE->PCOR = 1u << KEY_COL2;
+    PTE->PSOR = 1u << KEY_COL3; DWT_SPIN_US(KEY_SETTLE_US); r3 = PTE->PDIR & 0xFu; PTE->PCOR = 1u << KEY_COL3;
+
+    uart_q_puts("  KEYDBG key="); uart_q_put_int(key);
+    uart_q_puts(" idle C1 C2 C3 = ");
+    uart_q_puts((idle_cols >> KEY_COL1) & 1u ? "1 " : "0 ");
+    uart_q_puts((idle_cols >> KEY_COL2) & 1u ? "1 " : "0 ");
+    uart_q_puts((idle_cols >> KEY_COL3) & 1u ? "1" : "0");
+    uart_q_puts(" (must be 0 0 0)  rows@C1="); put_bits4(r1);
+    uart_q_puts(" rows@C2="); put_bits4(r2);
+    uart_q_puts(" rows@C3="); put_bits4(r3);
+    uart_q_puts("\r\n");
+}
+#endif
+
 #if USE_OLED
 // OLED layout (21 cols x 8 rows), same as week2
 //  row 0 : state name            row 1 : last message
@@ -503,6 +531,9 @@ int main(void)
             keypad_flag = 0;
             key = KeyScan_fast();
             if (key >= 0 && prev_key == -1) key_event = key;
+#if KEY_DEBUG
+            if (key_event >= 0) keypad_raw_log(key_event);
+#endif
             prev_key = key;
         }
 
