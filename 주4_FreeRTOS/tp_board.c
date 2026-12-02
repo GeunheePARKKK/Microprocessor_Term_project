@@ -152,7 +152,7 @@ static int key_col(int col_pin, int k1, int k2, int k3, int k4)
 {
     int k = -1;
     PTE->PSOR = 1u << col_pin;
-    DWT_SPIN_US(50);
+    DWT_SPIN_US(KEY_SETTLE_US);
     if (PTE->PDIR & (1u << 0)) k = k1;
     if (PTE->PDIR & (1u << 1)) k = k2;
     if (PTE->PDIR & (1u << 2)) k = k3;

@@ -21,6 +21,7 @@
 #define KEY_COL1        12
 #define KEY_COL2        14
 #define KEY_COL3        15
+#define KEY_SETTLE_US   1000       // settle time per column. 1000 us is the value proven in week 1 (class code). 50 us gave wrong columns on this kit
 
 #define STEP_SHIFT      8          // PTB8 ~ PTB11 = ST_IN1 ~ ST_IN4
 #define STEP_MASK       (0x0Fu << STEP_SHIFT)
@@ -71,7 +72,7 @@ uint32_t dwt_elapsed_us(uint32_t t0);
 void FND_set(int number);                 // 0..9999 to show, -1 = "----"
 void FND_tick(void);                      // call every 1 ms : lights the next digit
 
-int  KeyScan_fast(void);                  // 0..9, 11 = '*', 12 = '#', -1 = none. about 150 us total
+int  KeyScan_fast(void);                  // 0..9, 11 = *, 12 = #, -1 = none. 3 x KEY_SETTLE_US
 
 void LPUART1_init(void);
 void uart_putc(char c);                   // blocking (waits for TDRE)
