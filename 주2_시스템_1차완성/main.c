@@ -2,7 +2,8 @@
 //
 //  wiring  : same 29 wires as week1 main_test_all (see the wiring md in this folder)
 //            MEASURE = 1 needs one more jumper : PTE16 -> PTC8 (the SW1 line), so the code can "press" SW1 by itself
-//            USE_OLED = 1 needs oled.c / oled.h in the project and 2 more wires (J34 SCL -> PTA3, SDA -> PTA2)
+//            USE_OLED = 1 (default) needs oled.c / oled.h in the project and 2 more wires (J34 SCL -> PTA3, SDA -> PTA2)
+//            OLED shows state, last message, distance, free slots and the PIN being typed
 //
 //  scenario (plan 1-1)
 //    IDLE      : FND = free slots. ultrasonic every 100 ms
@@ -26,7 +27,7 @@
 //    R5 = ultrasonic measurements per 10 s. result table goes out on UART at the end and FND shows R1 average.
 #include "tp_board.h"
 
-#define USE_OLED        0
+#define USE_OLED        1           // OLED checked on the board 2026-12-02 (week1 test5). 0 = build without oled.c
 #define MEASURE         0
 
 #if USE_OLED
@@ -91,19 +92,63 @@ static void log_state(const char *msg)
 }
 
 #if USE_OLED
+// OLED layout (21 cols x 8 rows)
+//  row 0 : state name            row 1 : last message
+//  row 3 : DIST  xxx cm          row 4 : SLOT  xx
+//  row 6 : PIN   12__            (INPUT only)
+#define BLANK_LINE  "                     "
+static int oled_ok = 0;                       // set by OLED_init() in main. no I2C traffic when the display is missing
+
+static void oled_dist(void)
+{
+    if (!oled_ok) return;
+    if (dist_cm == 0) OLED_puts(3, 6, "  ---");
+    else              OLED_put_uint(3, 6, dist_cm, 5);
+}
+
 static void oled_status(const char *line)
 {
-    OLED_puts(0, 0, "                     ");
-    OLED_puts(0, 0, line);
-    OLED_puts(2, 0, "DIST:");
-    if (dist_cm == 0) OLED_puts(2, 6, "  ---");
-    else              OLED_put_uint(2, 6, dist_cm, 5);
-    OLED_puts(2, 12, "cm");
-    OLED_puts(3, 0, "SLOT:");
-    OLED_put_uint(3, 6, (uint32_t)slots, 5);
+    if (!oled_ok) return;
+    OLED_puts(0, 0, BLANK_LINE);
+    OLED_puts(0, 0, "STATE: ");
+    OLED_puts(0, 7, STATE_NAME[state]);
+    OLED_puts(1, 0, BLANK_LINE);
+    OLED_puts(1, 0, line);
+    OLED_puts(3, 0, "DIST:");
+    oled_dist();
+    OLED_puts(3, 12, "cm");
+    OLED_puts(4, 0, "SLOT:");
+    OLED_put_uint(4, 6, (uint32_t)slots, 5);
+}
+
+static void oled_pin(void)                    // redraw row 6 only when the entry changed
+{
+    static int shown_len = -1, shown_val = -1, shown_state = -1;
+    char buf[5];
+
+    if (!oled_ok) return;
+    if (state != ST_INPUT) {
+        if (shown_state == ST_INPUT) OLED_puts(6, 0, BLANK_LINE);
+        shown_state = state; shown_len = -1;
+        return;
+    }
+    if (pin_len == shown_len && pin_val == shown_val && shown_state == ST_INPUT) return;
+    shown_state = ST_INPUT; shown_len = pin_len; shown_val = pin_val;
+
+    for (int i = 0; i < 4; i++) buf[i] = '_';
+    buf[4] = 0;
+    {
+        int v = pin_val;
+        for (int i = pin_len - 1; i >= 0; i--) { buf[i] = (char)('0' + v % 10); v /= 10; }
+    }
+    OLED_puts(6, 0, "PIN : ");
+    OLED_puts(6, 6, buf);
+    OLED_puts(6, 11, "# = OK");
 }
 #else
 #define oled_status(s)   ((void)0)
+#define oled_dist()      ((void)0)
+#define oled_pin()       ((void)0)
 #endif
 
 static void set_state(state_t s, const char *msg)
@@ -355,6 +400,7 @@ int main(void)
     uart_puts("\r\n=== SMART PARKING BARRIER - structure (1) sequential loop ===\r\n");
 #if USE_OLED
     if (OLED_init() < 0) uart_puts("OLED : no ACK, running without it\r\n");
+    else { oled_ok = 1; OLED_puts(7, 0, "SMART PARKING  v1.0"); }
 #endif
 #if MEASURE
     TOGGLE_HIGH();                            // PTE16 = SW1 line : high = not pressed
@@ -406,6 +452,7 @@ int main(void)
 
         // ---- 3. logic ----
         logic(key_event);
+        oled_pin();                                        // only writes when the PIN entry changed
 
         // ---- 4. ultrasonic every 100 ms (up to 30 ms, blocking) ----
         if (dwt_elapsed_us(us_t0) >= US_PERIOD_US) {
@@ -416,10 +463,7 @@ int main(void)
 #if MEASURE
             us_count++;
 #endif
-#if USE_OLED
-            if (dist_cm == 0) OLED_puts(2, 6, "  ---");
-            else              OLED_put_uint(2, 6, dist_cm, 5);
-#endif
+            oled_dist();
         }
 
         // ---- 5. motor : one step if 2 ms passed ----
