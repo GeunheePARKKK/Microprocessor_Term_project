@@ -86,7 +86,7 @@ static int      measuring = 0;
 #endif
 
 // ---------------- helpers ----------------
-#define KEY_DEBUG       1           // 1 : on every key press, log the raw keypad pins (to find a stuck column line)
+#define KEY_DEBUG       0           // 1 : on every key press, log the raw keypad pins (to find a stuck column line)
 #if KEY_DEBUG
 static void put_bits4(uint32_t v)                  // ROW4 ROW3 ROW2 ROW1 as 4 chars
 {

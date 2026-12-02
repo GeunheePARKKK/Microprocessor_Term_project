@@ -166,7 +166,7 @@ static void log_state(const char *msg)
     uart_q_puts("["); uart_q_puts(STATE_NAME[state]); uart_q_puts("] "); uart_q_puts(msg); uart_q_puts("\r\n");
 }
 
-#define KEY_DEBUG       1           // 1 : on every key press, log the raw keypad pins (to find a stuck column line)
+#define KEY_DEBUG       0           // 1 : on every key press, log the raw keypad pins (to find a stuck column line)
 #if KEY_DEBUG
 static void put_bits4(uint32_t v)                  // ROW4 ROW3 ROW2 ROW1 as 4 chars
 {
