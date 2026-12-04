@@ -3,15 +3,19 @@
 //  wiring  : same 29 wires as week1 main_test_all (see the wiring md in this folder)
 //            MEASURE = 1 needs one more jumper : PTE16 -> PTC8 (the SW1 line), so the code can "press" SW1 by itself
 //            USE_OLED = 1 (default) needs oled.c / oled.h in the project and 2 more wires (J34 SCL -> PTA3, SDA -> PTA2)
-//            OLED shows state, last message, distance, free slots and the PIN being typed
+//            OLED (oled_ui.c) : before '#' info screens (free slots, distance, car number, fee),
+//            after '#' the barrier animation, then the slot change for 3 s. not drawn in MEASURE mode
 //
 //  scenario (plan 1-1)
 //    IDLE      : FND = free slots. ultrasonic every 100 ms
 //    INPUT     : car within 20 cm -> LED0 on, FND "----", "CAR DETECTED". keypad digits -> FND, '*' clear, '#' confirm
-//                '#' : PIN == REG_PIN -> OPENING.  wrong -> LED1 + buzzer 3 short beeps, input again.  slots == 0 -> "FULL"
+//                '#' : number not registered -> LED1 + buzzer 3 short beeps, input again
+//                      registered, not parked -> ENTRY : slots == 0 -> "FULL", else OPENING
+//                      registered, parked     -> EXIT  : FEE
 //                car gone for 2 s -> back to IDLE
+//    FEE       : (exit only) FND / OLED / UART show the fee (parking.c). '#' = paid -> OPENING, '*' = back to INPUT
 //    OPENING   : one step per loop when 2 ms passed (target 2 ms / step). at 90 deg -> OPEN
-//    OPEN      : wait until the car is gone for 2 s -> slots--, CLOSING
+//    OPEN      : wait until the car is gone for 2 s -> ENTRY : slots--, entry time stored.  EXIT : slots++, record cleared. CLOSING
 //    CLOSING   : like OPENING, downward. car detected again or SW1 -> EMERGENCY
 //    EMERGENCY : motor released at once, buzzer + LED1, "EMERGENCY STOP". SW2 -> release, continue
 //    SW1 is also honoured while OPENING. every state change goes out on UART (9600).
@@ -26,16 +30,18 @@
 //    R1 = time from PTE16 low to Stepper_release(), R3 = motor step interval, R4 = loop (FND) period,
 //    R5 = ultrasonic measurements per 10 s. result table goes out on UART at the end and FND shows R1 average.
 #include "tp_board.h"
+#include "parking.h"
 
 #define USE_OLED        1           // OLED checked on the board 2026-12-02 (week1 test5). 0 = build without oled.c
 #define MEASURE         0
 
 #if USE_OLED
 #include "oled.h"
+#include "oled_ui.h"
 #endif
 
 // ---------------- system parameters ----------------
-#define REG_PIN         1234        // registered number (4 digits)
+// registered numbers, fee rule : parking.h
 #define SLOTS_INIT      12
 #define DETECT_CM       20
 #define PASS_CLEAR_MS   2000        // car must be gone this long before the barrier closes (and before INPUT gives up)
@@ -58,9 +64,9 @@
 #define ANIM_PERIOD_MS  100
 #endif
 
-typedef enum { ST_IDLE, ST_INPUT, ST_OPENING, ST_OPEN, ST_CLOSING, ST_EMERGENCY } state_t;
+typedef enum { ST_IDLE, ST_INPUT, ST_FEE, ST_OPENING, ST_OPEN, ST_CLOSING, ST_EMERGENCY } state_t;
 
-static const char *STATE_NAME[] = { "IDLE", "INPUT", "OPENING", "OPEN", "CLOSING", "EMERGENCY" };
+static const char *STATE_NAME[] = { "IDLE", "INPUT", "FEE", "OPENING", "OPEN", "CLOSING", "EMERGENCY" };
 
 // ---------------- system variables ----------------
 static state_t  state = ST_IDLE;
@@ -76,6 +82,10 @@ static int      car = 0;                      // 1 = something within DETECT_CM
 static uint32_t car_gone_t0 = 0;
 static int      car_gone_timing = 0;
 static uint32_t us_t0 = 0;
+static int      car_idx = -1;                 // registered car being served (parking.c index)
+static int      exiting = 0;                  // 1 = this pass is an EXIT
+static int      car_no = 0;                   // number of the car being served (for the display)
+static uint32_t fee_won = 0, fee_min = 0;
 
 // ---------------- measurement variables ----------------
 #if MEASURE
@@ -104,6 +114,11 @@ void LPIT0_Ch1_IRQHandler(void)               // the "button press", independent
 #endif
 
 // ---------------- helpers ----------------
+static void log_state(const char *msg)
+{
+    uart_puts("["); uart_puts(STATE_NAME[state]); uart_puts("] "); uart_puts(msg); uart_puts("\r\n");
+}
+
 #define KEY_DEBUG       0           // 1 : on every key press, log the raw keypad pins (to find a stuck column line)
 #if KEY_DEBUG
 static void put_bits4(uint32_t v)                  // ROW4 ROW3 ROW2 ROW1 as 4 chars
@@ -132,69 +147,19 @@ static void keypad_raw_log(int key)
 }
 #endif
 
-static void log_state(const char *msg)
+static uint32_t uptime_ms(void)               // DWT wraps every 53 s : called every loop so no wrap is missed
 {
-    uart_puts("["); uart_puts(STATE_NAME[state]); uart_puts("] "); uart_puts(msg); uart_puts("\r\n");
+    static uint32_t last = 0, ms = 0, rest = 0;
+    uint32_t now = dwt_now();
+    rest += now - last;
+    last  = now;
+    ms   += rest / (CYCLES_PER_US * 1000u);
+    rest %= (CYCLES_PER_US * 1000u);
+    return ms;
 }
 
 #if USE_OLED
-// OLED layout (21 cols x 8 rows)
-//  row 0 : state name            row 1 : last message
-//  row 3 : DIST  xxx cm          row 4 : SLOT  xx
-//  row 6 : PIN   12__            (INPUT only)
-#define BLANK_LINE  "                     "
 static int oled_ok = 0;                       // set by OLED_init() in main. no I2C traffic when the display is missing
-
-static void oled_dist(void)
-{
-    if (!oled_ok) return;
-    if (dist_cm == 0) OLED_puts(3, 6, "  ---");
-    else              OLED_put_uint(3, 6, dist_cm, 5);
-}
-
-static void oled_status(const char *line)
-{
-    if (!oled_ok) return;
-    OLED_puts(0, 0, BLANK_LINE);
-    OLED_puts(0, 0, "STATE: ");
-    OLED_puts(0, 7, STATE_NAME[state]);
-    OLED_puts(1, 0, BLANK_LINE);
-    OLED_puts(1, 0, line);
-    OLED_puts(3, 0, "DIST:");
-    oled_dist();
-    OLED_puts(3, 12, "cm");
-    OLED_puts(4, 0, "SLOT:");
-    OLED_put_uint(4, 6, (uint32_t)slots, 5);
-}
-
-static void oled_pin(void)                    // redraw row 6 only when the entry changed
-{
-    static int shown_len = -1, shown_val = -1, shown_state = -1;
-    char buf[5];
-
-    if (!oled_ok) return;
-    if (state != ST_INPUT) {
-        if (shown_state == ST_INPUT) OLED_puts(6, 0, BLANK_LINE);
-        shown_state = state; shown_len = -1;
-        return;
-    }
-    if (pin_len == shown_len && pin_val == shown_val && shown_state == ST_INPUT) return;
-    shown_state = ST_INPUT; shown_len = pin_len; shown_val = pin_val;
-
-    for (int i = 0; i < 4; i++) buf[i] = '_';
-    buf[4] = 0;
-    {
-        int v = pin_val;
-        for (int i = pin_len - 1; i >= 0; i--) { buf[i] = (char)('0' + v % 10); v /= 10; }
-    }
-    OLED_puts(6, 0, "PIN : ");
-    OLED_puts(6, 6, buf);
-    OLED_puts(6, 11, "# = OK");
-}
-#else
-#define oled_status(s)   ((void)0)
-#define oled_dist()      ((void)0)
-#define oled_pin()       ((void)0)
 #endif
 
 #if MEASURE && LOAD_OLED
@@ -215,11 +180,31 @@ static void oled_anim(void)                   // moving barrier bar on rows 5 an
 }
 #endif
 
+#if USE_OLED && !MEASURE
+// OLED : build the view from the state and let oled_ui.c draw what changed (blocking I2C, like everything in structure 1)
+static void ui_refresh(void)
+{
+    ui_view_t v;
+
+    if (!oled_ok) return;
+    v.screen  = (state == ST_IDLE) ? UI_IDLE : (state == ST_INPUT) ? UI_INPUT : (state == ST_FEE) ? UI_FEE : UI_BARRIER;
+    v.phase   = (state == ST_OPENING) ? UI_OPENING : (state == ST_OPEN) ? UI_OPEN : (state == ST_CLOSING) ? UI_CLOSING : UI_STOP;
+    v.slots   = slots;   v.car = car;         v.dist_cm = dist_cm;
+    v.pin_val = pin_val; v.pin_len = pin_len;
+    v.car_no  = car_no;  v.exiting = exiting; v.fee_min = fee_min; v.fee_won = fee_won;
+    v.pos     = position; v.pos_max = OPEN_STEPS;
+    v.gone_ms = car_gone_timing ? dwt_elapsed_us(car_gone_t0) / 1000u : 0;
+    v.pass_ms = PASS_CLEAR_MS;
+    UI_show(&v, uptime_ms());
+}
+#else
+#define ui_refresh()     ((void)0)
+#endif
+
 static void set_state(state_t s, const char *msg)
 {
     state = s;
     log_state(msg);
-    oled_status(msg);
 }
 
 static void beep(int times, uint32_t ms)      // blocking on purpose (structure 1)
@@ -279,6 +264,7 @@ static void fnd_update(void)
     switch (state) {
     case ST_IDLE:      Seg_out(slots);                                 break;
     case ST_INPUT:     if (pin_len == 0) Seg_out_dash(); else Seg_out(pin_val); break;
+    case ST_FEE:       Seg_out((int)fee_won);                          break;
     case ST_EMERGENCY: Seg_out_dash();                                 break;
     default:           Seg_out(position);                              break;   // moving / open : show position
     }
@@ -298,6 +284,7 @@ static void logic(int key)
         break;
 
     case ST_INPUT:
+    case ST_FEE:
         if (!car) {
             if (!car_gone_timing) { car_gone_timing = 1; car_gone_t0 = dwt_now(); }
             else if (dwt_elapsed_us(car_gone_t0) >= PASS_CLEAR_MS * 1000u) {
@@ -308,6 +295,16 @@ static void logic(int key)
         } else {
             car_gone_timing = 0;
         }
+        if (state == ST_FEE) {
+            if (key == 12) {                                      // '#' : paid
+                uart_puts("  PAID "); uart_put_uint(fee_won); uart_puts(" won\r\n");
+                start_move(OPEN_STEPS, ST_OPENING, "PAID, OPENING barrier");
+            } else if (key == 11) {                               // '*' : back to the number
+                pin_val = 0; pin_len = 0;
+                set_state(ST_INPUT, "CANCELLED, enter PIN");
+            }
+            break;
+        }
         if (key >= 0 && key <= 9) {
             if (pin_len < 4) { pin_val = pin_val * 10 + key; pin_len++; }
             uart_puts("  key "); uart_put_int(key); uart_puts(" -> "); uart_put_int(pin_val); uart_puts("\r\n");
@@ -315,15 +312,25 @@ static void logic(int key)
             pin_val = 0; pin_len = 0;
             uart_puts("  key * -> clear\r\n");
         } else if (key == 12) {                                   // '#'
-            if (slots <= 0) {
-                LED1_ON(); log_state("FULL, no free slot"); beep(1, 500); LED1_OFF();
-                pin_val = 0; pin_len = 0;
-            } else if (pin_len == 4 && pin_val == REG_PIN) {
-                log_state("PIN OK");
-                start_move(OPEN_STEPS, ST_OPENING, "OPENING barrier");
-            } else {
+            car_idx = (pin_len == 4) ? pk_lookup(pin_val) : -1;
+            car_no  = pin_val;
+            if (car_idx < 0) {
                 LED1_ON(); log_state("WRONG PIN, try again"); beep(3, 100); LED1_OFF();
                 pin_val = 0; pin_len = 0;
+            } else if (pk_is_parked(car_idx)) {                   // EXIT
+                exiting = 1;
+                fee_min = pk_minutes(car_idx, uptime_ms());
+                fee_won = pk_fee(fee_min);
+                uart_puts("  EXIT "); uart_put_int(pin_val); uart_puts(" : "); uart_put_uint(fee_min);
+                uart_puts(" min, "); uart_put_uint(fee_won); uart_puts(" won\r\n");
+                set_state(ST_FEE, "EXIT, pay then #");
+            } else if (slots <= 0) {                              // ENTRY, but full
+                LED1_ON(); log_state("FULL, no free slot"); beep(1, 500); LED1_OFF();
+                pin_val = 0; pin_len = 0;
+            } else {                                              // ENTRY
+                exiting = 0;
+                log_state("ENTRY, PIN OK");
+                start_move(OPEN_STEPS, ST_OPENING, "OPENING barrier");
             }
         }
         break;
@@ -333,8 +340,9 @@ static void logic(int key)
             if (!car_gone_timing) { car_gone_timing = 1; car_gone_t0 = dwt_now(); }
             else if (dwt_elapsed_us(car_gone_t0) >= PASS_CLEAR_MS * 1000u) {
                 car_gone_timing = 0;
-                slots--;
-                uart_puts("  CAR PASSED, slots = "); uart_put_int(slots); uart_puts("\r\n");
+                if (exiting) { pk_leave(car_idx); slots++; uart_puts("  CAR OUT, slots = "); }
+                else         { pk_enter(car_idx, uptime_ms()); slots--; uart_puts("  CAR IN, slots = "); }
+                uart_put_int(slots); uart_puts("\r\n");
                 start_move(0, ST_CLOSING, "CLOSING barrier");
             }
         } else {
@@ -470,7 +478,7 @@ int main(void)
     uart_puts("\r\n=== SMART PARKING BARRIER - structure (1) sequential loop ===\r\n");
 #if USE_OLED
     if (OLED_init() < 0) uart_puts("OLED : no ACK, running without it\r\n");
-    else { oled_ok = 1; OLED_puts(7, 0, "SMART PARKING  v1.0"); }
+    else { oled_ok = 1; }
 #endif
 #if MEASURE
     TOGGLE_HIGH();                            // PTE16 = SW1 line : high = not pressed
@@ -487,11 +495,12 @@ int main(void)
     us_t0   = dwt_now();
     start_move(MEAS_STEPS, ST_OPENING, "OPENING (measure)");
 #else
-    set_state(ST_IDLE, "ready, PIN = 1234");
+    set_state(ST_IDLE, "ready, cars 1234 5678 1111 2580");
     us_t0 = dwt_now();
 #endif
 
     for (;;) {
+        uptime_ms();                                       // keeps the ms clock (parking time) running
 #if MEASURE
         // ---- 0. (measure) stress : UART log while closing, optional OLED load. the button comes from the ch1 ISR ----
 #if FIRE_ASYNC
@@ -543,7 +552,7 @@ int main(void)
 
         // ---- 3. logic ----
         logic(key_event);
-        oled_pin();                                        // only writes when the PIN entry changed
+        ui_refresh();                                      // OLED : only writes what changed
 
         // ---- 4. ultrasonic every 100 ms (up to 30 ms, blocking) ----
         if (dwt_elapsed_us(us_t0) >= US_PERIOD_US) {
@@ -554,7 +563,6 @@ int main(void)
 #if MEASURE
             us_count++;
 #endif
-            oled_dist();
         }
 
         // ---- 5. motor : one step if 2 ms passed ----
