@@ -8,6 +8,8 @@
 //    UI_INPUT   : car detected "CAR DETECTED", big car number being typed, free slots + distance
 //    UI_FEE     : exit         car number, parked minutes, big fee, "# PAY  * CANCEL"
 //    UI_BARRIER : after '#'    animation : barrier arm drawn at the motor angle (OPENING / OPEN / CLOSING / STOP)
+//                              arm fully open : a car waits at the edge while the sensor still sees it, then drives
+//                              through while the car-gone timer runs (gone_ms 0 -> pass_ms). IN : left -> right, OUT : right -> left
 //    (result)   : chosen here  for UI_RESULT_MS after the barrier has closed : WELCOME / GOOD BYE, "FREE 12 -> 11"
 #ifndef OLED_UI_H
 #define OLED_UI_H
@@ -28,10 +30,13 @@ typedef struct {
     int      exiting;         // 1 = exit
     uint32_t fee_min, fee_won;
     int      pos, pos_max;    // motor position, 0 = closed, pos_max = open (UI_BARRIER)
+    uint32_t gone_ms;         // UI_BARRIER / OPEN : how long the car has been out of sensor range (0 = still there)
+    uint32_t pass_ms;         // the barrier closes when gone_ms reaches this (PASS_CLEAR_MS)
 } ui_view_t;
 
 #define UI_RESULT_MS    3000  // result screen after the barrier has closed
 #define UI_ANIM_STEP    6     // arm redrawn every 6 degrees (16 frames for 90 deg)
+#define UI_CAR_STEP     2     // car redrawn every 2 px
 
 void UI_reset(void);                                  // next UI_show redraws everything
 void UI_show(const ui_view_t *v, uint32_t now_ms);

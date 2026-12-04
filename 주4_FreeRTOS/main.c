@@ -361,6 +361,8 @@ static void T_Display(void *p)
         v.pin_val = pin_val; v.pin_len = pin_len;
         v.car_no  = car_no;  v.exiting = exiting; v.fee_min = fee_min; v.fee_won = fee_won;
         v.pos     = motor_pos; v.pos_max = OPEN_STEPS;
+        v.gone_ms = car_gone_timing ? (uint32_t)(xTaskGetTickCount() - car_gone_tick) * (1000u / TP_TICK_HZ) : 0;
+        v.pass_ms = PASS_CLEAR_MS;
         UI_show(&v, now_ms());
     }
 }

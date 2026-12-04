@@ -193,6 +193,8 @@ static void ui_refresh(void)
     v.pin_val = pin_val; v.pin_len = pin_len;
     v.car_no  = car_no;  v.exiting = exiting; v.fee_min = fee_min; v.fee_won = fee_won;
     v.pos     = motor_pos; v.pos_max = OPEN_STEPS;
+    v.gone_ms = car_gone_timing ? dwt_elapsed_us(car_gone_t0) / 1000u : 0;
+    v.pass_ms = PASS_CLEAR_MS;
     UI_show(&v, ms_tick);
 }
 #else

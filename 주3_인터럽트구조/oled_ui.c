@@ -16,11 +16,23 @@
 static const int16_t SIN6[N_ANGLES] = {      // sin(6 k deg) x 1000
     0, 105, 208, 309, 407, 500, 588, 669, 743, 809, 866, 914, 951, 978, 995, 1000
 };
-static const char *PHASE_TXT[] = { "OPENING ", "OPEN    ", "CLOSING ", "STOP!   " };
+#define PH_PASSING      4                 // shown instead of OPEN while the car drives through
+static const char *PHASE_TXT[] = { "OPENING ", "OPEN    ", "CLOSING ", "STOP!   ", "PASSING " };
+
+// car (side view, 28 x 13, facing right, bit c = column c). wheels stand on y 62, the ground line is y 63
+#define CAR_W           28
+#define CAR_H           13
+#define CAR_Y           50
+#define CAR_NONE        (-1000)           // not on the screen
+static const uint32_t CAR_BMP[CAR_H] = {
+    0x003FF80, 0x0040840, 0x0080820, 0x0100810, 0x7FFFFFC, 0x7FFFFFE, 0xFFFFFFF,
+    0xFFFFFFF, 0xFE3FF1F, 0xFC9FE4F, 0x01C00E0, 0x01C00E0, 0x0080040
+};
 
 static int       cur = -1;                // screen on the display, -1 = unknown
 static ui_view_t sh;                      // values on the display (-1 = must redraw)
 static int       arm_k = -1, arm_x1 = 0;
+static int       car_x = CAR_NONE, car_dir = 1;
 static uint32_t  res_t0 = 0;
 static int       res_car = 0, res_exit = 0, res_before = 0;
 static uint32_t  res_won = 0;
@@ -44,7 +56,7 @@ static void invalidate(void)
 {
     sh.slots = -1; sh.dist_cm = 0xFFFFFFFFu; sh.pin_val = -1; sh.pin_len = -1;
     sh.car_no = -1; sh.exiting = -1; sh.fee_min = 0xFFFFFFFFu; sh.fee_won = 0xFFFFFFFFu;
-    sh.phase = -1; arm_k = -1;
+    sh.phase = -1; arm_k = -1; car_x = CAR_NONE;
 }
 
 // ---------------- barrier arm ----------------
@@ -97,6 +109,49 @@ static void arm_update(const ui_view_t *v)
     OLED_fb_flush(1, 7, PX - 6, (uint8_t)(xmax + 2));       // only the columns the arm touched
     arm_k  = k;
     arm_x1 = x1;
+}
+
+// ---------------- car passing under the open barrier ----------------
+static void car_draw(int x0, int dir)                   // dir +1 = facing right, -1 = mirrored
+{
+    for (int r = 0; r < CAR_H; r++) {
+        for (int c = 0; c < CAR_W; c++) {
+            if (CAR_BMP[r] & (1u << c)) OLED_fb_pixel(x0 + ((dir > 0) ? c : CAR_W - 1 - c), CAR_Y + r, 1);
+        }
+    }
+}
+
+// the car is only drawn while the arm is fully up. its position comes from the real sensor :
+// still detected -> waits half visible at the edge, gone for g ms -> g / pass_ms of the way across
+static void car_update(const ui_view_t *v)
+{
+    int want = CAR_NONE, dir = v->exiting ? -1 : 1, xa, xb;
+
+    if (v->phase == UI_OPEN && arm_k == N_ANGLES - 1 && v->pass_ms > 0) {
+        int      x0 = v->exiting ? OLED_WIDTH - CAR_W / 2 : -CAR_W / 2;
+        int      x1 = v->exiting ? -CAR_W : OLED_WIDTH;
+        uint32_t g  = (v->gone_ms < v->pass_ms) ? v->gone_ms : v->pass_ms;
+        want = x0 + (x1 - x0) * (int)g / (int)v->pass_ms;
+        if (want <= -CAR_W || want >= OLED_WIDTH) want = CAR_NONE;
+    }
+    if (want == car_x && dir == car_dir) return;
+    if (want != CAR_NONE && car_x != CAR_NONE && dir == car_dir &&
+        want - car_x < UI_CAR_STEP && car_x - want < UI_CAR_STEP) return;
+
+    if (car_x == CAR_NONE)     { xa = want;  xb = want; }       // columns of the old and the new car
+    else if (want == CAR_NONE) { xa = car_x; xb = car_x; }
+    else                       { xa = (want < car_x) ? want : car_x; xb = (want > car_x) ? want : car_x; }
+    xb += CAR_W - 1;
+    if (xa < 0) xa = 0;
+    if (xb > OLED_WIDTH - 1) xb = OLED_WIDTH - 1;
+    car_x = want; car_dir = dir;
+    if (xa > xb) return;
+
+    OLED_fb_rect(xa, CAR_Y - 2, xb, OLED_HEIGHT - 2, 0);         // clear the car band (keep the ground)
+    if (arm_k >= 0) arm_draw(arm_k, 1);
+    post_draw();
+    if (want != CAR_NONE) car_draw(want, dir);                  // car in front of post and arm
+    OLED_fb_flush(6, 7, (uint8_t)xa, (uint8_t)xb);
 }
 
 // ---------------- static parts (once per screen) ----------------
@@ -220,11 +275,12 @@ void UI_show(const ui_view_t *v, uint32_t now_ms)
             OLED_put_uint(0, 4, (uint32_t)v->car_no, 4);
             sh.car_no = v->car_no; sh.exiting = v->exiting;
         }
-        if (v->phase != sh.phase && v->phase >= UI_OPENING && v->phase <= UI_STOP) {
-            OLED_puts(0, 13, PHASE_TXT[v->phase]);
-            sh.phase = v->phase;
+        if (v->phase >= UI_OPENING && v->phase <= UI_STOP) {
+            int ph = (v->phase == UI_OPEN && v->gone_ms > 0) ? PH_PASSING : v->phase;
+            if (ph != sh.phase) { OLED_puts(0, 13, PHASE_TXT[ph]); sh.phase = ph; }
         }
         arm_update(v);
+        car_update(v);
         break;
 
     default:
