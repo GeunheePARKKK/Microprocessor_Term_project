@@ -73,4 +73,11 @@ int  Stepper_move(int steps, int dir, uint32_t step_ms);
 
 uint32_t Ultrasonic_measure_cm(void);
 
+// one-shot timer on LPIT0 ch1 (IRQ 49), used by the measurement to "press" the button from an interrupt.
+// body : void LPIT0_Ch1_IRQHandler(void) in main.c, which must call LPIT_CH1_STOP() first
+#define LPIT0_CH1_IRQ   49u
+void NVIC_enable_irq(uint32_t irq, uint8_t prio);   // prio 0 (highest) .. 15
+void LPIT_ch1_oneshot_us(uint32_t us);
+#define LPIT_CH1_STOP() do { LPIT0->TMR[1].TCTRL = 0; LPIT0->MSR = LPIT_MSR_TIF1_MASK; } while (0)
+
 #endif

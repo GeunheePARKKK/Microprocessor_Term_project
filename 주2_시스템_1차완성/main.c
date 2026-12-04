@@ -47,8 +47,15 @@
 #if MEASURE
 #define N_RUNS          100
 #define MEAS_STEPS      128         // shorter travel : 100 runs take about 3 min
-#define FIRE_BASE_US    200000      // emergency fired this long after closing starts (+ run % 10 * 700 us so it lands on different loop phases)
-#define AUTO_RELEASE_MS 50
+#define FIRE_BASE_US    200000      // emergency fired this long after closing starts
+#define FIRE_ASYNC      1           // 1 : LPIT ch1 interrupt presses the button at FIRE_BASE_US + (run % FIRE_SWEEP) * FIRE_STEP_US,
+                                    //     independent of the loop, so it lands on every phase of the loop / UART / ultrasonic
+                                    // 0 : the loop itself presses it (the 11-26 run) : always the same phase, not a worst case
+#define FIRE_STEP_US    20
+#define FIRE_SWEEP      50          // 50 x 20 us = sweeps 1 ms
+#define LOG_PERIOD_MS   50          // while closing : 20 char UART log every 50 ms (so the button can land inside a transfer)
+#define LOAD_OLED       0           // 1 : extra feature load (R6) : two OLED rows redrawn every ANIM_PERIOD_MS (I2C about 25 ms)
+#define ANIM_PERIOD_MS  100
 #endif
 
 typedef enum { ST_IDLE, ST_INPUT, ST_OPENING, ST_OPEN, ST_CLOSING, ST_EMERGENCY } state_t;
@@ -74,8 +81,9 @@ static uint32_t us_t0 = 0;
 #if MEASURE
 static uint32_t r1_us[N_RUNS];
 static int      run = 0;
-static int      fired = 0;
-static uint32_t t_fire = 0, close_t0 = 0, emg_t0 = 0;
+static volatile int      fired = 0;
+static volatile uint32_t t_fire = 0;
+static uint32_t close_t0 = 0, emg_t0 = 0, log_t0 = 0, anim_t0 = 0;
 static uint32_t r3_max = 0, r3_min = 0xFFFFFFFFu;        // motor step interval (us)
 static uint32_t r4_max = 0, r4_min = 0xFFFFFFFFu;        // loop period (us)
 static uint32_t us_count = 0;
@@ -83,6 +91,16 @@ static uint64_t meas_elapsed_us = 0;                   // summed loop periods (D
 static uint32_t loop_t0 = 0;
 static uint32_t r1_avg_ms = 0;
 static int      measuring = 0;
+
+#if FIRE_ASYNC
+void LPIT0_Ch1_IRQHandler(void)               // the "button press", independent of the loop
+{
+    LPIT_CH1_STOP();
+    t_fire = dwt_now();
+    TOGGLE_LOW();
+    fired = 1;
+}
+#endif
 #endif
 
 // ---------------- helpers ----------------
@@ -177,6 +195,24 @@ static void oled_pin(void)                    // redraw row 6 only when the entr
 #define oled_status(s)   ((void)0)
 #define oled_dist()      ((void)0)
 #define oled_pin()       ((void)0)
+#endif
+
+#if MEASURE && LOAD_OLED
+#if !USE_OLED
+#error "LOAD_OLED needs USE_OLED 1"
+#endif
+static void oled_anim(void)                   // moving barrier bar on rows 5 and 6 : 2 x 21 chars = 252 bytes on I2C, about 25 ms
+{
+    static int pos = 0;
+    char line[OLED_COLS + 1];
+    if (!oled_ok) return;
+    for (int i = 0; i < OLED_COLS; i++) line[i] = (i == pos) ? '#' : (i < pos ? '=' : '-');
+    line[OLED_COLS] = 0;
+    OLED_puts(5, 0, line);
+    for (int i = 0; i < OLED_COLS; i++) line[i] = (i == pos) ? '#' : ' ';
+    OLED_puts(6, 0, line);
+    pos = (pos + 1) % OLED_COLS;
+}
 #endif
 
 static void set_state(state_t s, const char *msg)
@@ -350,7 +386,11 @@ static void motor_update(void)
 #if MEASURE
             start_move(0, ST_CLOSING, "CLOSING (measure)");
             close_t0 = dwt_now();
+            log_t0   = close_t0;
             fired = 0;
+#if FIRE_ASYNC
+            if (run < N_RUNS) LPIT_ch1_oneshot_us(FIRE_BASE_US + (uint32_t)(run % FIRE_SWEEP) * FIRE_STEP_US);
+#endif
 #else
             car_gone_timing = 0;
             set_state(ST_OPEN, "OPEN, waiting for the car to pass");
@@ -401,7 +441,9 @@ static void report(void)
     win_s = (uint32_t)(meas_elapsed_us / 1000000u);
     per10 = (meas_elapsed_us > 0) ? (uint32_t)((uint64_t)us_count * 10000000u / meas_elapsed_us) : 0;
 
-    uart_puts("\r\n=== structure (1) sequential loop : stress result, N = "); uart_put_uint(N_RUNS); uart_puts(" ===\r\n");
+    uart_puts("\r\n=== structure (1) sequential loop : stress result, N = "); uart_put_uint(N_RUNS);
+    uart_puts(", fire "); uart_puts(FIRE_ASYNC ? "async (ch1 ISR, 20 us sweep)" : "sync (from the loop)");
+    uart_puts(", oled load "); uart_put_uint(LOAD_OLED); uart_puts(" ===\r\n");
     uart_puts("R1 emergency stop latency : avg "); uart_put_uint(avg);
     uart_puts(" us, max "); uart_put_uint(mx); uart_puts(" us, min "); uart_put_uint(mn);
     uart_puts(" us, std "); uart_put_uint(sd); uart_puts(" us\r\n");
@@ -433,9 +475,14 @@ int main(void)
 #if MEASURE
     TOGGLE_HIGH();                            // PTE16 = SW1 line : high = not pressed
     uart_puts("MEASURE mode : PTE16 -> PTC8 jumper required. ");
-    uart_put_uint(N_RUNS); uart_puts(" runs\r\n");
+    uart_put_uint(N_RUNS); uart_puts(" runs, fire "); uart_puts(FIRE_ASYNC ? "async" : "sync");
+    uart_puts(", oled load "); uart_put_uint(LOAD_OLED); uart_puts("\r\n");
+#if FIRE_ASYNC
+    NVIC_enable_irq(LPIT0_CH1_IRQ, 0);        // the only interrupt in structure (1)
+#endif
     delay_ms(500);
     measuring = 1;
+    anim_t0 = dwt_now();
     loop_t0 = dwt_now();
     us_t0   = dwt_now();
     start_move(MEAS_STEPS, ST_OPENING, "OPENING (measure)");
@@ -446,14 +493,27 @@ int main(void)
 
     for (;;) {
 #if MEASURE
-        // ---- 0. (measure) fire the emergency while closing, then keep UART busy for 20 chars ----
+        // ---- 0. (measure) stress : UART log while closing, optional OLED load. the button comes from the ch1 ISR ----
+#if FIRE_ASYNC
+        if (state == ST_CLOSING && run < N_RUNS && dwt_elapsed_us(log_t0) >= LOG_PERIOD_MS * 1000u) {
+            log_t0 = dwt_now();
+            uart_puts("STRESS LOG 0123456789\r\n");            // 20 chars + CRLF, about 23 ms at 9600, blocking
+        }
+#else
         if (state == ST_CLOSING && !fired && run < N_RUNS &&
             dwt_elapsed_us(close_t0) >= FIRE_BASE_US + (uint32_t)(run % 10) * 700u) {
             fired  = 1;
             t_fire = dwt_now();
-            TOGGLE_LOW();                                       // "press" SW1
-            uart_puts("STRESS LOG 0123456789\r\n");            // 20 chars + CRLF, about 23 ms at 9600
+            TOGGLE_LOW();                                       // "press" SW1 from the loop (same phase every time)
+            uart_puts("STRESS LOG 0123456789\r\n");
         }
+#endif
+#if LOAD_OLED
+        if (measuring && dwt_elapsed_us(anim_t0) >= ANIM_PERIOD_MS * 1000u) {
+            anim_t0 = dwt_now();
+            oled_anim();                                        // about 25 ms of blocking I2C
+        }
+#endif
         {   // R4 : loop period
             uint32_t lp = dwt_elapsed_us(loop_t0);
             loop_t0 = dwt_now();

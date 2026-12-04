@@ -29,7 +29,7 @@
 #define MEASURE         0
 #define DUMMY_TASKS     0           // M4 : 0 / 3 / 6
 #define FND_MODE        0           // 0 : T_FND task (tick must be 1 ms), 1 : FND in LPIT 1 ms ISR (use with 10 ms tick)
-#define M1_CYCLES       0           // result of MEASURE 2, used for M3 in the MEASURE 1 report
+#define M1_CYCLES       2962        // result of MEASURE 2 on 12-04 (37.0 us incl. semaphore give/take), used for M3 in the MEASURE 1 report
 
 #if USE_OLED
 #include "oled.h"
@@ -62,7 +62,15 @@
 #define N_RUNS          100
 #define MEAS_STEPS      128
 #define FIRE_BASE_MS    100
-#define AUTO_RELEASE_MS 50
+#define FIRE_ASYNC      1           // 1 : LPIT ch1 interrupt (priority 0, no RTOS call inside) presses the button at
+                                    //     FIRE_BASE_MS + (run % FIRE_SWEEP) * FIRE_STEP_US : independent of the tick and of T_Logic,
+                                    //     so it also lands inside critical sections / the tick handler / PendSV
+                                    // 0 : T_Logic presses it (the 12-04 run) : always the same phase, not a worst case
+#define FIRE_STEP_US    20
+#define FIRE_SWEEP      50          // 50 x 20 us = sweeps 1 ms
+#define LOG_PERIOD_MS   50          // while closing : 20 char log queued every 50 ms
+#define LOAD_OLED       0           // 1 : extra feature load (R6) : two OLED rows redrawn every ANIM_PERIOD_MS by T_Logic (I2C about 25 ms)
+#define ANIM_PERIOD_MS  100
 #define M1_ITER         10000
 #endif
 
@@ -97,9 +105,21 @@ static volatile uint32_t r4_max = 0, r4_min = 0xFFFFFFFFu;
 static volatile uint32_t us_count = 0;
 static uint32_t r1_us[N_RUNS];
 static uint32_t r1_cyc[N_RUNS];                  // same in DWT cycles (80 per us) : finer than 1 us
-static int      run = 0, fired = 0;
-static uint32_t t_fire = 0, r1_avg = 0;
-static TickType_t close_tick = 0, emg_tick = 0, meas_start_tick = 0;
+static int      run = 0;
+static volatile int      fired = 0;
+static volatile uint32_t t_fire = 0;
+static uint32_t r1_avg = 0;
+static TickType_t close_tick = 0, emg_tick = 0, meas_start_tick = 0, log_tick = 0, anim_tick = 0;
+
+#if FIRE_ASYNC
+void LPIT0_Ch1_IRQHandler(void)               // the "button press". priority 0 = above configMAX_SYSCALL, so the kernel never masks it.
+{                                             // it must not call any FreeRTOS API (it does not)
+    LPIT_CH1_STOP();
+    t_fire = dwt_now();
+    TOGGLE_LOW();
+    fired = 1;
+}
+#endif
 #endif
 
 // ================= interrupt handlers =================
@@ -409,6 +429,24 @@ static void oled_pin(void)                    // redraw row 6 only when the entr
 #define oled_pin()       ((void)0)
 #endif
 
+#if MEASURE && LOAD_OLED
+#if !USE_OLED
+#error "LOAD_OLED needs USE_OLED 1"
+#endif
+static void oled_anim(void)                   // moving barrier bar on rows 5 and 6 : 2 x 21 chars = 252 bytes on I2C, about 25 ms
+{
+    static int pos = 0;
+    char line[OLED_COLS + 1];
+    if (!oled_ok) return;
+    for (int i = 0; i < OLED_COLS; i++) line[i] = (i == pos) ? '#' : (i < pos ? '=' : '-');
+    line[OLED_COLS] = 0;
+    OLED_puts(5, 0, line);
+    for (int i = 0; i < OLED_COLS; i++) line[i] = (i == pos) ? '#' : ' ';
+    OLED_puts(6, 0, line);
+    pos = (pos + 1) % OLED_COLS;
+}
+#endif
+
 static void set_state(state_t s, const char *msg)
 {
     char head[16];
@@ -513,8 +551,12 @@ static void motor_finished(void)
 #if MEASURE
         set_state(ST_CLOSING, "CLOSING (measure)");
         close_tick = xTaskGetTickCount();
+        log_tick   = close_tick;
         fired = 0;
         motor_start(0);
+#if FIRE_ASYNC
+        if (run < N_RUNS) LPIT_ch1_oneshot_us(FIRE_BASE_MS * 1000u + (uint32_t)(run % FIRE_SWEEP) * FIRE_STEP_US);
+#endif
 #else
         car_gone_timing = 0;
         set_state(ST_OPEN, "OPEN, waiting for the car to pass");
@@ -654,7 +696,9 @@ static void report(void)
 
     uart_puts("\r\n=== structure (3) FreeRTOS : stress result, N = "); uart_put_uint(N_RUNS);
     uart_puts(", tick "); uart_put_uint(1000u / TP_TICK_HZ); uart_puts(" ms, preemption ");
-    uart_put_uint(configUSE_PREEMPTION); uart_puts(", dummy tasks "); uart_put_uint(DUMMY_TASKS); uart_puts(" ===\r\n");
+    uart_put_uint(configUSE_PREEMPTION); uart_puts(", dummy tasks "); uart_put_uint(DUMMY_TASKS);
+    uart_puts(", fire "); uart_puts(FIRE_ASYNC ? "async (ch1 ISR, 20 us sweep)" : "sync (from T_Logic)");
+    uart_puts(", oled load "); uart_put_uint(LOAD_OLED); uart_puts(" ===\r\n");
     {
         uint64_t cs = 0; uint32_t cmx = 0, cmn = 0xFFFFFFFFu;
         for (int i = 0; i < N_RUNS; i++) { cs += r1_cyc[i]; if (r1_cyc[i] > cmx) cmx = r1_cyc[i]; if (r1_cyc[i] < cmn) cmn = r1_cyc[i]; }
@@ -739,13 +783,26 @@ static void T_Logic(void *p)
         }
 
 #if MEASURE
+#if FIRE_ASYNC
+        if (state == ST_CLOSING && run < N_RUNS && (xTaskGetTickCount() - log_tick) >= pdMS_TO_TICKS(LOG_PERIOD_MS)) {
+            log_tick = xTaskGetTickCount();
+            logmsg("STRESS LOG 0123456789", NO_NUM, 0);                 // 20 chars for T_Log
+        }
+#else
         if (state == ST_CLOSING && !fired && run < N_RUNS &&
             (xTaskGetTickCount() - close_tick) >= pdMS_TO_TICKS(FIRE_BASE_MS + (uint32_t)(run % 10))) {
             fired  = 1;
             t_fire = dwt_now();
-            TOGGLE_LOW();                                               // "press" SW1 -> PORTC ISR -> T_Safety
-            logmsg("STRESS LOG 0123456789", NO_NUM, 0);                 // 20 chars for T_Log
+            TOGGLE_LOW();                                               // "press" SW1 from T_Logic (same phase every time)
+            logmsg("STRESS LOG 0123456789", NO_NUM, 0);
         }
+#endif
+#if LOAD_OLED
+        if (measuring && (xTaskGetTickCount() - anim_tick) >= pdMS_TO_TICKS(ANIM_PERIOD_MS)) {
+            anim_tick = xTaskGetTickCount();
+            oled_anim();                                                // about 25 ms of I2C polling, blocks T_Logic only
+        }
+#endif
         if (state == ST_IDLE) {
             measuring = 0;
             report();
@@ -835,7 +892,11 @@ int main(void)
 #endif
 #if MEASURE
     TOGGLE_HIGH();
-    uart_puts("MEASURE mode "); uart_put_uint(MEASURE); uart_puts("\r\n");
+    uart_puts("MEASURE mode "); uart_put_uint(MEASURE);
+    uart_puts(", fire "); uart_puts(FIRE_ASYNC ? "async" : "sync"); uart_puts(", oled load "); uart_put_uint(LOAD_OLED); uart_puts("\r\n");
+#if FIRE_ASYNC
+    NVIC_enable_irq(LPIT0_CH1_IRQ, 0);        // priority 0 : above configMAX_SYSCALL_INTERRUPT_PRIORITY, never masked by the kernel
+#endif
 #endif
 
 #if MEASURE == 2

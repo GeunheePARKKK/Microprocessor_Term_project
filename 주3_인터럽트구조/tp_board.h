@@ -98,6 +98,9 @@ void NVIC_enable_irq(uint32_t irq, uint8_t prio);  // prio 0 (highest) .. 15
 void LPIT_ch0_irq_init(uint32_t period_us);        // periodic interrupt on LPIT0 ch0. body : void LPIT0_Ch0_IRQHandler(void) in main.c
 void PORTC_irq_init(void);                         // ECHO both edges, SW1 falling edge.  body : void PORTC_IRQHandler(void) in main.c
 #define LPIT_CH0_CLEAR_FLAG()   (LPIT0->MSR = LPIT_MSR_TIF0_MASK)
+#define LPIT0_CH1_IRQ           49u
+void LPIT_ch1_oneshot_us(uint32_t us);             // one-shot on LPIT0 ch1 (measurement : presses the button). body : LPIT0_Ch1_IRQHandler in main.c, call LPIT_CH1_STOP() first
+#define LPIT_CH1_STOP()         do { LPIT0->TMR[1].TCTRL = 0; LPIT0->MSR = LPIT_MSR_TIF1_MASK; } while (0)
 #define PORTC_ISF(pin)          (PORTC->ISFR & (1u << (pin)))
 #define PORTC_CLEAR_ISF(pin)    (PORTC->ISFR = (1u << (pin)))
 

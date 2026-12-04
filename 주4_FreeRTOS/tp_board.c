@@ -330,3 +330,12 @@ void PORTC_irq_init(void)
                         | PORT_PCR_IRQC(10);                                                            // falling edge
     PORTC->ISFR = 0xFFFFFFFFu;
 }
+
+void LPIT_ch1_oneshot_us(uint32_t us)                                 // measurement : "press" the button from an interrupt
+{
+    LPIT0->TMR[1].TCTRL = 0;
+    LPIT0->MSR          = LPIT_MSR_TIF1_MASK;
+    LPIT0->TMR[1].TVAL  = us * 40u;
+    LPIT0->MIER        |= LPIT_MIER_TIE1_MASK;
+    LPIT0->TMR[1].TCTRL = LPIT_TMR_TCTRL_T_EN_MASK;                    // the ISR stops it, so it fires once
+}

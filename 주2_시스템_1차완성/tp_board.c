@@ -263,3 +263,20 @@ uint32_t Ultrasonic_measure_cm(void)
     width_us = dwt_elapsed_us(t0);
     return width_us / 58u;
 }
+
+// ---------------- LPIT ch1 one-shot + NVIC (measurement only) ----------------
+void NVIC_enable_irq(uint32_t irq, uint8_t prio)
+{
+    S32_NVIC->ICPR[irq / 32] = 1u << (irq % 32);
+    S32_NVIC->ISER[irq / 32] = 1u << (irq % 32);
+    S32_NVIC->IP[irq]        = (uint8_t)(prio << 4);                  // 4 priority bits, upper nibble
+}
+
+void LPIT_ch1_oneshot_us(uint32_t us)
+{
+    LPIT0->TMR[1].TCTRL = 0;
+    LPIT0->MSR          = LPIT_MSR_TIF1_MASK;
+    LPIT0->TMR[1].TVAL  = us * 40u;
+    LPIT0->MIER        |= LPIT_MIER_TIE1_MASK;
+    LPIT0->TMR[1].TCTRL = LPIT_TMR_TCTRL_T_EN_MASK;                    // the ISR stops it, so it fires once
+}
