@@ -1,0 +1,8 @@
+=== SMART PARKING BARRIER - structure (3) FreeRTOS ===
+MEASURE mode 2
+
+=== structure (3) FreeRTOS : M1 context switch, iterations = 10000 ===
+total 59259138 cycles for 20000 switches (incl. semaphore give/take)
+M1 = 2962 cycles = 37.0 us  -> put this into M1_CYCLES
+M2 = 295 cycles per tick (973 ticks during the test)
+=== end ===
