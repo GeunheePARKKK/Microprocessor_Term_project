@@ -19,20 +19,19 @@ static const int16_t SIN6[N_ANGLES] = {      // sin(6 k deg) x 1000
 #define PH_PASSING      4                 // shown instead of OPEN while the car drives through
 static const char *PHASE_TXT[] = { "OPENING ", "OPEN    ", "CLOSING ", "STOP!   ", "PASSING " };
 
-// car (side view, 28 x 13, facing right, bit c = column c). wheels stand on y 62, the ground line is y 63
-#define CAR_W           28
-#define CAR_H           13
-#define CAR_Y           50
-#define CAR_NONE        (-1000)           // not on the screen
-static const uint32_t CAR_BMP[CAR_H] = {
-    0x003FF80, 0x0040840, 0x0080820, 0x0100810, 0x7FFFFFC, 0x7FFFFFE, 0xFFFFFFF,
-    0xFFFFFFF, 0xFE3FF1F, 0xFC9FE4F, 0x01C00E0, 0x01C00E0, 0x0080040
-};
+// car on the road (front view for IN, rear view for OUT). the camera stands at the barrier :
+// the road runs from the horizon to the bottom of the screen, a car of width w stands at y = car_yb(w)
+#define CAR_CX          77                // lane centre (right of the post)
+#define HORIZON_Y       34
+#define CAR_W_IN        30                // IN  : waiting width (far away)
+#define CAR_W_IN_GONE   120               // IN  : wider than this -> passed the camera, not drawn
+#define CAR_W_OUT       64                // OUT : waiting width (close)
+#define CAR_W_OUT_GONE  14                // OUT : narrower than this -> gone, not drawn
 
 static int       cur = -1;                // screen on the display, -1 = unknown
 static ui_view_t sh;                      // values on the display (-1 = must redraw)
 static int       arm_k = -1, arm_x1 = 0;
-static int       car_x = CAR_NONE, car_dir = 1;
+static int       car_w = 0, car_rear = 0;    // car on the display, 0 = none
 static uint32_t  res_t0 = 0;
 static int       res_car = 0, res_exit = 0, res_before = 0;
 static uint32_t  res_won = 0;
@@ -56,7 +55,7 @@ static void invalidate(void)
 {
     sh.slots = -1; sh.dist_cm = 0xFFFFFFFFu; sh.pin_val = -1; sh.pin_len = -1;
     sh.car_no = -1; sh.exiting = -1; sh.fee_min = 0xFFFFFFFFu; sh.fee_won = 0xFFFFFFFFu;
-    sh.phase = -1; arm_k = -1; car_x = CAR_NONE;
+    sh.phase = -1; arm_k = -1; car_w = 0;
 }
 
 // ---------------- barrier arm ----------------
@@ -86,6 +85,12 @@ static void arm_draw(int k, int on)
     }
 }
 
+static void road_draw(void)                                 // lane edges, vanishing at the horizon
+{
+    OLED_fb_line(CAR_CX - 5, HORIZON_Y, 30, OLED_HEIGHT - 1, 1);
+    OLED_fb_line(CAR_CX + 5, HORIZON_Y, OLED_WIDTH - 4, OLED_HEIGHT - 1, 1);
+}
+
 static void post_draw(void)
 {
     OLED_fb_rect(PX - 4, PY - 3, PX + 4, 62, 1);            // post
@@ -102,6 +107,7 @@ static void arm_update(const ui_view_t *v)
     if (k == arm_k) return;
 
     if (arm_k >= 0) arm_draw(arm_k, 0);                     // erase the old arm
+    road_draw();
     arm_draw(k, 1);
     post_draw();
     arm_end(k, &x1, &y1, &len);
@@ -111,47 +117,90 @@ static void arm_update(const ui_view_t *v)
     arm_x1 = x1;
 }
 
-// ---------------- car passing under the open barrier ----------------
-static void car_draw(int x0, int dir)                   // dir +1 = facing right, -1 = mirrored
+// ---------------- car passing the open barrier ----------------
+static int car_yb(int w)                                    // bottom of a car of width w (bigger = closer = lower)
 {
-    for (int r = 0; r < CAR_H; r++) {
-        for (int c = 0; c < CAR_W; c++) {
-            if (CAR_BMP[r] & (1u << c)) OLED_fb_pixel(x0 + ((dir > 0) ? c : CAR_W - 1 - c), CAR_Y + r, 1);
+    return HORIZON_Y + w * 47 / 100;
+}
+
+static void car_draw(int w, int rear)                       // rear 0 = front view (IN), 1 = rear view (OUT)
+{
+    int xl = CAR_CX - w / 2, xr = xl + w - 1;
+    int yb = car_yb(w), h = w * 11 / 20, yt = yb - h;
+    int wh = (h / 5 > 1) ? h / 5 : 1;                       // wheels below the body
+    int yc = yt + h * 2 / 5;                                // roof .. yc = cabin, yc .. ybody = body
+    int ybody = yb - wh;
+    int ct = w * 3 / 10, cb = w * 9 / 20;                   // half width of the roof / of the cabin bottom
+    int ww = (w / 7 > 2) ? w / 7 : 2, o = w / 10;
+    int lw = (w / 5 > 2) ? w / 5 : 2;                       // lamps
+    int lh = ((ybody - yc) / 3 > 1) ? (ybody - yc) / 3 : 1;
+    int ly = yc + 2;
+
+    for (int y = yt; y < yc; y++) {                         // opaque : road / post behind the car are hidden
+        int hw = ct + (cb - ct) * (y - yt) / (yc - yt);
+        OLED_fb_rect(CAR_CX - hw, y, CAR_CX + hw, y, 0);
+    }
+    OLED_fb_rect(xl, yc, xr, ybody, 0);
+
+    OLED_fb_line(CAR_CX - ct, yt, CAR_CX + ct, yt, 1);      // cabin = windshield / rear window
+    OLED_fb_line(CAR_CX - ct, yt, CAR_CX - cb, yc, 1);
+    OLED_fb_line(CAR_CX + ct, yt, CAR_CX + cb, yc, 1);
+    OLED_fb_line(xl, yc, xr, yc, 1);                        // body
+    OLED_fb_line(xl, ybody, xr, ybody, 1);
+    OLED_fb_line(xl, yc, xl, ybody, 1);
+    OLED_fb_line(xr, yc, xr, ybody, 1);
+    OLED_fb_rect(xl + o, ybody + 1, xl + o + ww - 1, yb, 1);    // wheels
+    OLED_fb_rect(xr - o - ww + 1, ybody + 1, xr - o, yb, 1);
+
+    OLED_fb_rect(xl + 2, ly, xl + 1 + lw, ly + lh, 1);     // lamps
+    OLED_fb_rect(xr - 1 - lw, ly, xr - 2, ly + lh, 1);
+    if (!rear) {                                            // front : hollow headlights + grille
+        if (lw >= 4 && lh >= 2) {
+            OLED_fb_rect(xl + 3, ly + 1, xl + lw, ly + lh - 1, 0);
+            OLED_fb_rect(xr - lw, ly + 1, xr - 3, ly + lh - 1, 0);
+        }
+        for (int gy = ly; gy <= ly + lh; gy += 2) OLED_fb_line(xl + lw + 4, gy, xr - lw - 4, gy, 1);
+    } else {                                                // rear : solid tail lamps + number plate
+        int pw = (w / 4 > 3) ? w / 4 : 3, ph = lh + 1, py = ybody - ph - 1;
+        if (py > ly + lh) {
+            OLED_fb_rect(CAR_CX - pw / 2, py, CAR_CX - pw / 2 + pw - 1, py + ph, 1);
+            if (ph >= 2 && pw >= 4) OLED_fb_rect(CAR_CX - pw / 2 + 1, py + 1, CAR_CX - pw / 2 + pw - 2, py + ph - 1, 0);
         }
     }
 }
 
-// the car is only drawn while the arm is fully up. its position comes from the real sensor :
-// still detected -> waits half visible at the edge, gone for g ms -> g / pass_ms of the way across
+// the car is only drawn while the arm is fully up. its distance comes from the real sensor :
+// still detected -> waits, gone for g ms -> g / pass_ms of the way (width ~ 1 / distance)
 static void car_update(const ui_view_t *v)
 {
-    int want = CAR_NONE, dir = v->exiting ? -1 : 1, xa, xb;
+    int want = 0, rear = v->exiting ? 1 : 0, x0, x1, y0, y1, w;
 
     if (v->phase == UI_OPEN && arm_k == N_ANGLES - 1 && v->pass_ms > 0) {
-        int      x0 = v->exiting ? OLED_WIDTH - CAR_W / 2 : -CAR_W / 2;
-        int      x1 = v->exiting ? -CAR_W : OLED_WIDTH;
         uint32_t g  = (v->gone_ms < v->pass_ms) ? v->gone_ms : v->pass_ms;
-        want = x0 + (x1 - x0) * (int)g / (int)v->pass_ms;
-        if (want <= -CAR_W || want >= OLED_WIDTH) want = CAR_NONE;
+        int      pm = (int)(g * 1000u / v->pass_ms);       // 0 .. 1000
+        if (rear) { want = CAR_W_OUT * 1000 / (1000 + pm * 3);          if (want < CAR_W_OUT_GONE) want = 0; }
+        else      { want = CAR_W_IN * 1000 / (1000 - pm * 78 / 100);    if (want > CAR_W_IN_GONE)  want = 0; }
     }
-    if (want == car_x && dir == car_dir) return;
-    if (want != CAR_NONE && car_x != CAR_NONE && dir == car_dir &&
-        want - car_x < UI_CAR_STEP && car_x - want < UI_CAR_STEP) return;
+    if (want == car_w && rear == car_rear) return;
+    if (want && car_w && rear == car_rear && want - car_w < UI_CAR_STEP && car_w - want < UI_CAR_STEP) return;
 
-    if (car_x == CAR_NONE)     { xa = want;  xb = want; }       // columns of the old and the new car
-    else if (want == CAR_NONE) { xa = car_x; xb = car_x; }
-    else                       { xa = (want < car_x) ? want : car_x; xb = (want > car_x) ? want : car_x; }
-    xb += CAR_W - 1;
-    if (xa < 0) xa = 0;
-    if (xb > OLED_WIDTH - 1) xb = OLED_WIDTH - 1;
-    car_x = want; car_dir = dir;
-    if (xa > xb) return;
+    w  = (want > car_w) ? want : car_w;                     // the bigger car covers the smaller one
+    if (w == 0) { car_rear = rear; return; }
+    x0 = CAR_CX - w / 2;            x1 = x0 + w - 1;
+    y1 = car_yb(w);                 y0 = y1 - w * 11 / 20;  // (its box contains the smaller one)
+    if (x0 < 0) x0 = 0;
+    if (x1 > OLED_WIDTH - 1) x1 = OLED_WIDTH - 1;
+    if (y0 < 8) y0 = 8;                                     // never touch the text row
+    if (y1 > OLED_HEIGHT - 1) y1 = OLED_HEIGHT - 1;
+    car_w = want; car_rear = rear;
 
-    OLED_fb_rect(xa, CAR_Y - 2, xb, OLED_HEIGHT - 2, 0);         // clear the car band (keep the ground)
+    OLED_fb_rect(x0, y0, x1, y1, 0);                        // erase the old car, redraw what is behind it
+    if (y1 == OLED_HEIGHT - 1) OLED_fb_line(x0, y1, x1, y1, 1);
+    road_draw();
     if (arm_k >= 0) arm_draw(arm_k, 1);
     post_draw();
-    if (want != CAR_NONE) car_draw(want, dir);                  // car in front of post and arm
-    OLED_fb_flush(6, 7, (uint8_t)xa, (uint8_t)xb);
+    if (want) car_draw(want, rear);
+    OLED_fb_flush((uint8_t)(y0 >> 3), (uint8_t)(y1 >> 3), (uint8_t)x0, (uint8_t)x1);
 }
 
 // ---------------- static parts (once per screen) ----------------
@@ -183,6 +232,7 @@ static void draw_static(const ui_view_t *v)
     case UI_BARRIER:
         OLED_fb_clear();
         OLED_fb_line(0, 63, OLED_WIDTH - 1, 63, 1);         // ground
+        road_draw();
         post_draw();
         OLED_fb_flush(1, 7, 0, OLED_WIDTH - 1);
         break;
@@ -279,8 +329,8 @@ void UI_show(const ui_view_t *v, uint32_t now_ms)
             int ph = (v->phase == UI_OPEN && v->gone_ms > 0) ? PH_PASSING : v->phase;
             if (ph != sh.phase) { OLED_puts(0, 13, PHASE_TXT[ph]); sh.phase = ph; }
         }
+        car_update(v);                                      // first : erases the car before the arm moves
         arm_update(v);
-        car_update(v);
         break;
 
     default:
