@@ -16,6 +16,15 @@ void OLED_clear(void);
 void OLED_puts(uint8_t row, uint8_t col, const char *s);
 void OLED_put_uint(uint8_t row, uint8_t col, uint32_t v, uint8_t width);   // right aligned in 'width' chars
 void OLED_put_int(uint8_t row, uint8_t col, int32_t v, uint8_t width);
+void OLED_puts2x(uint8_t row, uint8_t col, const char *s);   // double size : rows row and row+1, col in 12 px cells (10 per line)
+
+// graphics : 128 x 64 frame buffer in RAM. draw with OLED_fb_*, then send a part of it with OLED_fb_flush
+void OLED_fb_clear(void);
+void OLED_fb_pixel(int x, int y, int on);
+void OLED_fb_line(int x0, int y0, int x1, int y1, int on);
+void OLED_fb_rect(int x0, int y0, int x1, int y1, int on);              // filled, corners included
+void OLED_fb_flush(uint8_t page0, uint8_t page1, uint8_t x0, uint8_t x1); // pages page0..page1, columns x0..x1
+
 int  OLED_last_error(void);                             // 0 = ok, -1 = NACK / timeout on last transfer
 uint8_t OLED_address(void);                             // 0x3C or 0x3D, whichever answered
 

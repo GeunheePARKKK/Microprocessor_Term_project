@@ -202,5 +202,87 @@ void OLED_put_int(uint8_t row, uint8_t col, int32_t v, uint8_t width)
     }
 }
 
+static uint8_t dbl4(uint8_t n)                              // 4 bits -> 8 bits, every bit doubled
+{
+    uint8_t r = 0;
+    for (int i = 0; i < 4; i++) if (n & (1u << i)) r |= (uint8_t)(3u << (2 * i));
+    return r;
+}
+
+void OLED_puts2x(uint8_t row, uint8_t col, const char *s)
+{
+    uint8_t top[12], bot[12];
+    uint8_t x = (uint8_t)(col * 12);
+
+    if (row + 1 >= OLED_ROWS) return;
+    while (*s && x + 12 <= OLED_WIDTH) {
+        uint8_t c = (uint8_t)*s++;
+        if (c < 0x20 || c > 0x7E) c = '?';
+        for (int i = 0; i < 5; i++) {
+            uint8_t b = FONT5X7[c - 0x20][i];
+            top[2 * i] = top[2 * i + 1] = dbl4(b & 0x0F);
+            bot[2 * i] = bot[2 * i + 1] = dbl4(b >> 4);
+        }
+        top[10] = top[11] = bot[10] = bot[11] = 0;
+        oled_set_pos(row, x);
+        if (oled_data(top, 12) < 0) return;
+        oled_set_pos((uint8_t)(row + 1), x);
+        if (oled_data(bot, 12) < 0) return;
+        x = (uint8_t)(x + 12);
+    }
+}
+
+// ---------------- frame buffer ----------------
+static uint8_t fb[OLED_ROWS][OLED_WIDTH];
+
+void OLED_fb_clear(void)
+{
+    for (int p = 0; p < OLED_ROWS; p++)
+        for (int x = 0; x < OLED_WIDTH; x++) fb[p][x] = 0;
+}
+
+void OLED_fb_pixel(int x, int y, int on)
+{
+    if (x < 0 || x >= OLED_WIDTH || y < 0 || y >= OLED_HEIGHT) return;
+    if (on) fb[y >> 3][x] |= (uint8_t)(1u << (y & 7));
+    else    fb[y >> 3][x] &= (uint8_t)~(1u << (y & 7));
+}
+
+void OLED_fb_line(int x0, int y0, int x1, int y1, int on)  // Bresenham
+{
+    int dx = (x1 > x0) ? x1 - x0 : x0 - x1, sx = (x0 < x1) ? 1 : -1;
+    int dy = (y1 > y0) ? y0 - y1 : y1 - y0, sy = (y0 < y1) ? 1 : -1;
+    int err = dx + dy, e2;
+    for (;;) {
+        OLED_fb_pixel(x0, y0, on);
+        if (x0 == x1 && y0 == y1) break;
+        e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void OLED_fb_rect(int x0, int y0, int x1, int y1, int on)
+{
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) OLED_fb_pixel(x, y, on);
+}
+
+void OLED_fb_flush(uint8_t page0, uint8_t page1, uint8_t x0, uint8_t x1)
+{
+    if (page1 >= OLED_ROWS) page1 = OLED_ROWS - 1;
+    if (x1 >= OLED_WIDTH)   x1 = OLED_WIDTH - 1;
+    for (uint8_t p = page0; p <= page1; p++) {
+        int x = x0;
+        oled_set_pos(p, x0);
+        while (x <= x1) {
+            int n = x1 - x + 1;
+            if (n > 32) n = 32;
+            if (oled_data(&fb[p][x], n) < 0) return;
+            x += n;
+        }
+    }
+}
+
 int     OLED_last_error(void) { return oled_err; }
 uint8_t OLED_address(void)    { return oled_addr; }

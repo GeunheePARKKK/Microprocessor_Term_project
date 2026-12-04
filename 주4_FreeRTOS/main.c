@@ -8,11 +8,13 @@
 //    T_Keypad  prio 2  every 20 ms                            : KeyScan_fast, KEY event on press
 //    T_Logic   prio 2  event queue                            : state machine, motor commands, log messages
 //    T_Log     prio 1  log queue                              : UART, blocking only itself
+//    T_Display prio 1  every 20 ms                            : OLED screens + barrier animation (oled_ui.c), USE_OLED 1, not in MEASURE
 //    T_Dummy   prio 1  x DUMMY_TASKS                          : compute loop, for M4
 //  ISRs : PORTC (ECHO edges, SW1) only give semaphores. no delay_ms after the scheduler starts.
 //  entry / exit + parking fee : parking.c (same file in week2 / week3), inside T_Logic, parking time from the tick count
 //
 //  wiring   : same 29 wires as week2. MEASURE 1 : + PTE16 -> PTC8.  USE_OLED 1 : + J34 SCL -> PTA3, SDA -> PTA2
+//             USE_OLED 1 needs oled.c/.h + oled_ui.c/.h in the project
 //  MEASURE 0 : system.  1 : stress run, R1..R5 + M2, M3 (needs M1_CYCLES from mode 2).  2 : M1 context switch benchmark
 //
 //  project : main.c, tp_board.c/.h, parking.c/.h, clocks_and_modes.c/.h, FreeRTOSConfig.h
@@ -25,7 +27,7 @@
 #include "tp_board.h"
 #include "parking.h"
 
-#define USE_OLED        0
+#define USE_OLED        1           // 0 = build without oled.c / oled_ui.c
 #define MEASURE         0
 #define DUMMY_TASKS     0           // M4 : 0 / 3 / 6
 #define FND_MODE        0           // 0 : T_FND task (tick must be 1 ms), 1 : FND in LPIT 1 ms ISR (use with 10 ms tick)
@@ -33,6 +35,7 @@
 
 #if USE_OLED
 #include "oled.h"
+#include "oled_ui.h"
 #endif
 
 #if (TP_TICK_HZ < 1000) && (FND_MODE == 0)
@@ -53,6 +56,7 @@
 #define PRIO_KEYPAD     2
 #define PRIO_LOGIC      2
 #define PRIO_LOG        1
+#define PRIO_DISPLAY    1           // OLED : lowest, a slow I2C frame never delays the others
 #define PRIO_DUMMY      1
 
 #define PRIO_PORTC_IRQ  6           // >= configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY (5) : the ISR calls FromISR APIs
@@ -330,6 +334,7 @@ static int      slots = SLOTS_INIT, pin_val = 0, pin_len = 0, target = 0, car = 
 static TickType_t car_gone_tick = 0; static int car_gone_timing = 0;
 static TickType_t beep_tick = 0; static int beep_left = 0, beep_on = 0; static uint32_t beep_ms = 100;
 static int      car_idx = -1, exiting = 0;          // registered car being served (parking.c index), 1 = EXIT
+static int      car_no = 0;                         // number of the car being served (for the display)
 static uint32_t fee_won = 0, fee_min = 0;
 
 static uint32_t now_ms(void)                          // parking clock
@@ -338,27 +343,28 @@ static uint32_t now_ms(void)                          // parking clock
 }
 
 #if USE_OLED
-static void oled_status(const char *line)
+static int oled_ok = 0;                               // set by OLED_init() in main
+
+#if !MEASURE
+// T_Display : reads the state that T_Logic owns (display only, a torn read just shows one frame late)
+// and lets oled_ui.c draw what changed. blocking I2C, but at the lowest priority
+static void T_Display(void *p)
 {
-    OLED_puts(0, 0, "                     ");
-    OLED_puts(0, 0, line);
-    OLED_puts(2, 0, "DIST:");
-    if (dist_cm == 0) OLED_puts(2, 6, "  ---");
-    else              OLED_put_uint(2, 6, dist_cm, 5);
-    OLED_puts(2, 12, "cm");
-    OLED_puts(3, 0, "SLOT:");
-    OLED_put_uint(3, 6, (uint32_t)slots, 5);
-    OLED_puts(4, 0, "                     ");
-    if (state == ST_FEE) {
-        OLED_puts(4, 0, "FEE :");
-        OLED_put_uint(4, 6, fee_won, 5);
-        OLED_puts(4, 12, "W");
-        OLED_put_uint(4, 14, fee_min, 4);
-        OLED_puts(4, 18, "min");
+    TickType_t last = xTaskGetTickCount();
+    ui_view_t  v;
+    (void)p;
+    for (;;) {
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(20));
+        v.screen  = (state == ST_IDLE) ? UI_IDLE : (state == ST_INPUT) ? UI_INPUT : (state == ST_FEE) ? UI_FEE : UI_BARRIER;
+        v.phase   = (state == ST_OPENING) ? UI_OPENING : (state == ST_OPEN) ? UI_OPEN : (state == ST_CLOSING) ? UI_CLOSING : UI_STOP;
+        v.slots   = slots;   v.car = car;         v.dist_cm = dist_cm;
+        v.pin_val = pin_val; v.pin_len = pin_len;
+        v.car_no  = car_no;  v.exiting = exiting; v.fee_min = fee_min; v.fee_won = fee_won;
+        v.pos     = motor_pos; v.pos_max = OPEN_STEPS;
+        UI_show(&v, now_ms());
     }
 }
-#else
-#define oled_status(s)   ((void)0)
+#endif
 #endif
 
 static void set_state(state_t s, const char *msg)
@@ -376,7 +382,6 @@ static void set_state(state_t s, const char *msg)
         str_cat(m.s, "\r\n", LOG_LEN);
         if (xQueueSend(q_log, &m, 0) != pdPASS) log_dropped++;
     }
-    oled_status(msg);
 }
 
 static void fnd_update(void)
@@ -504,6 +509,7 @@ static void handle_key(int key)
         logmsg("  key * -> clear", NO_NUM, 0);
     } else if (key == 12) {
         car_idx = (pin_len == 4) ? pk_lookup(pin_val) : -1;
+        car_no  = pin_val;
         if (car_idx < 0) {
             logmsg("  WRONG PIN, try again", NO_NUM, 0); beep_start(3, 100);
             pin_val = 0; pin_len = 0;
@@ -658,10 +664,6 @@ static void T_Logic(void *p)
             case EV_DIST:
                 car = (ev.val > 0 && ev.val <= DETECT_CM);
                 if (car) LED0_ON(); else LED0_OFF();
-#if USE_OLED
-                if (ev.val == 0) OLED_puts(2, 6, "  ---");
-                else             OLED_put_uint(2, 6, (uint32_t)ev.val, 5);
-#endif
                 break;
             case EV_MOTOR_DONE:
                 motor_finished();
@@ -762,6 +764,7 @@ int main(void)
     uart_puts("\r\n=== SMART PARKING BARRIER - structure (3) FreeRTOS ===\r\n");
 #if USE_OLED
     if (OLED_init() < 0) uart_puts("OLED : no ACK, running without it\r\n");
+    else                 oled_ok = 1;
 #endif
 
     sem_safety = xSemaphoreCreateBinary();
@@ -798,6 +801,9 @@ int main(void)
     xTaskCreate(T_Keypad, "keypad", 192, 0, PRIO_KEYPAD, 0);
     xTaskCreate(T_Logic,  "logic",  512, 0, PRIO_LOGIC,  0);
     xTaskCreate(T_Log,    "log",    256, 0, PRIO_LOG,    0);
+#if USE_OLED && !MEASURE
+    if (oled_ok) xTaskCreate(T_Display, "display", 256, 0, PRIO_DISPLAY, 0);
+#endif
 #if DUMMY_TASKS > 0
     for (int i = 0; i < DUMMY_TASKS; i++) xTaskCreate(T_Dummy, "dummy", 128, (void *)(uintptr_t)(i + 1), PRIO_DUMMY, 0);
 #endif
