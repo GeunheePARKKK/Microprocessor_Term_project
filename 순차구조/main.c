@@ -54,6 +54,7 @@
 #define N_RUNS          100
 #define MEAS_STEPS      128         // shorter travel : 100 runs take about 3 min
 #define FIRE_BASE_US    200000      // emergency fired this long after closing starts
+#define AUTO_RELEASE_MS 50          // MEASURE : emergency auto release after this (no SW2 needed)
 #define FIRE_ASYNC      1           // 1 : LPIT ch1 interrupt presses the button at FIRE_BASE_US + (run % FIRE_SWEEP) * FIRE_STEP_US,
                                     //     independent of the loop, so it lands on every phase of the loop / UART / ultrasonic
                                     // 0 : the loop itself presses it (the 11-26 run) : always the same phase, not a worst case

@@ -11,10 +11,10 @@ PuTTY 첫 줄 `fire async, oled load 0` / `oled load 1` 로 설정 확인. 100�
 
 | 순서 | 프로젝트 | `main.c` 줄 | `MEASURE` / `LOAD_OLED` | 저장 이름 | 상태 |
 |---|---|---|---|---|---|
-| 1 | 순차구조 | 36 / 63 | 1 / 0 | `01_순차구조_MEASURE1_async_12-xx.txt` | [ ] |
-| 2 | 순차구조 | 36 / 63 | 1 / 1 | `01_순차구조_MEASURE1_oled_12-xx.txt` | [ ] |
-| 3 | 인터럽트구조 | 21 / 47 | 1 / 0 | `02_인터럽트구조_MEASURE1_async_12-xx.txt` | [ ] |
-| 4 | 인터럽트구조 | 21 / 47 | 1 / 1 | `02_인터럽트구조_MEASURE1_oled_12-xx.txt` | [ ] |
+| 1 | 순차구조 | 36 / 64 | 1 / 0 | `01_순차구조_MEASURE1_async_12-xx.txt` | [ ] |
+| 2 | 순차구조 | 36 / 64 | 1 / 1 | `01_순차구조_MEASURE1_oled_12-xx.txt` | [ ] |
+| 3 | 인터럽트구조 | 21 / 48 | 1 / 0 | `02_인터럽트구조_MEASURE1_async_12-xx.txt` | [ ] |
+| 4 | 인터럽트구조 | 21 / 48 | 1 / 1 | `02_인터럽트구조_MEASURE1_oled_12-xx.txt` | [ ] |
 | 5 | RTOS구조 | 31 / 76 | 1 / 0 | `03_RTOS구조_MEASURE1_async_12-xx.txt` | [ ] |
 | 6 | RTOS구조 | 31 / 76 | 1 / 1 | `03_RTOS구조_MEASURE1_oled_12-xx.txt` | [ ] |
 

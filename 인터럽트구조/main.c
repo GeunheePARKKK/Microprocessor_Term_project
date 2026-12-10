@@ -38,6 +38,7 @@
 #define N_RUNS          100
 #define MEAS_STEPS      128
 #define FIRE_BASE_US    100000      // closing 128 steps takes 256 ms. fire 100 ms after closing starts
+#define AUTO_RELEASE_MS 50          // MEASURE : emergency auto release after this (no SW2 needed)
 #define FIRE_ASYNC      1           // 1 : LPIT ch1 interrupt (priority 0) presses the button at FIRE_BASE_US + (run % FIRE_SWEEP) * FIRE_STEP_US,
                                     //     independent of the loop and of the 1 ms ISR, so it lands on every phase (incl. inside the LPIT ISR)
                                     // 0 : the main loop presses it (the 12-02 run) : always the same phase, not a worst case
